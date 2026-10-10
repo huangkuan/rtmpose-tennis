@@ -79,6 +79,9 @@ Local videos are intentionally excluded from version control. Place debugging
 clips under `data/input/` or use any local path; each collaborator must supply
 their own appropriately licensed footage.
 
+Generated output and the local archive layout are documented in
+[`data/OUTPUTS.md`](data/OUTPUTS.md).
+
 `--camera` and `--video` are mutually exclusive. If neither is supplied, camera
 index 0 is used. Video processing exits cleanly at the end of the file and runs
 as fast as inference permits.
