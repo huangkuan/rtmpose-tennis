@@ -1367,3 +1367,9 @@ serve quality. Streaming replay preserves all 16 and 12 reviewed serve events,
 with feedback emitted about 3.0–3.3 seconds after the overhead peak. Reports:
 `data/output/live/court-test-0-feedback.json` and
 `data/output/live/court-test-2-feedback.json`.
+# Development history
+
+This file is a chronological research log. Some early commands refer to the
+retired general stroke-classification modules. The active product surface is the
+rear-camera serve coach documented in `README.md`; the retired implementation is
+recoverable from Git commit `518836c` and the earlier `pre-serve` tag.

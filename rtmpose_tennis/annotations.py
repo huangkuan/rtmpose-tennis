@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import argparse
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 
 ALLOWED_LABELS = {
@@ -24,9 +23,6 @@ class AnnotationSegment:
     start: float
     end: float
     label: str
-
-    def contains(self, timestamp: float) -> bool:
-        return self.start <= timestamp < self.end
 
 
 def load_annotations(path: Path) -> tuple[dict[str, Any], tuple[AnnotationSegment, ...]]:
@@ -55,51 +51,3 @@ def load_annotations(path: Path) -> tuple[dict[str, Any], tuple[AnnotationSegmen
         segments.append(segment)
         previous_end = segment.end
     return document, tuple(segments)
-
-
-def label_records(
-    records: Iterable[dict[str, Any]],
-    segments: tuple[AnnotationSegment, ...],
-) -> Iterable[dict[str, Any]]:
-    segment_index = 0
-    for record in records:
-        timestamp = float(record["time_seconds"])
-        while segment_index < len(segments) and timestamp >= segments[segment_index].end:
-            segment_index += 1
-        label = "unlabeled"
-        if segment_index < len(segments) and segments[segment_index].contains(timestamp):
-            label = segments[segment_index].label
-        yield {**record, "stroke_label": label}
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Join timestamped pose JSONL records with stroke annotations",
-    )
-    parser.add_argument("--pose-log", type=Path, required=True)
-    parser.add_argument("--annotations", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-
-    metadata, segments = load_annotations(args.annotations)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    counts: dict[str, int] = {}
-    with args.pose_log.open(encoding="utf-8") as source, args.output.open(
-        "w", encoding="utf-8"
-    ) as destination:
-        records = (json.loads(line) for line in source if line.strip())
-        for record in label_records(records, segments):
-            label = record["stroke_label"]
-            counts[label] = counts.get(label, 0) + 1
-            destination.write(json.dumps(record, separators=(",", ":")) + "\n")
-
-    count_summary = ", ".join(f"{label}={count}" for label, count in sorted(counts.items()))
-    print(
-        f"Labeled {sum(counts.values())} poses from {metadata.get('video', 'unknown video')}: "
-        f"{count_summary}"
-    )
-    print(f"Output: {args.output}")
-
-
-if __name__ == "__main__":
-    main()

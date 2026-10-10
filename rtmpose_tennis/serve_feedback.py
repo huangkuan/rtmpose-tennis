@@ -16,7 +16,7 @@ from .serve_detection import (
     propose,
     propose_field_session,
 )
-from .stroke_segmentation import Interval, match_intervals
+from .intervals import Interval, match_intervals
 
 
 LEFT_SHOULDER, RIGHT_SHOULDER = 5, 6

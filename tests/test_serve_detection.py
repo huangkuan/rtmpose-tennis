@@ -10,7 +10,7 @@ from rtmpose_tennis.serve_detection import (
     propose,
     propose_field_session,
 )
-from rtmpose_tennis.stroke_segmentation import Interval, match_intervals
+from rtmpose_tennis.intervals import Interval, match_intervals
 
 
 class ServeDetectionTests(unittest.TestCase):

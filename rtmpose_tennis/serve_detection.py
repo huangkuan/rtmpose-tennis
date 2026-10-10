@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from .annotations import load_annotations
-from .stroke_segmentation import Interval, match_intervals
+from .intervals import Interval, match_intervals
 
 
 LEFT_SHOULDER = 5
