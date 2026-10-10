@@ -61,6 +61,25 @@ class ServeFeedbackTests(unittest.TestCase):
             }
         }
 
+    @staticmethod
+    def _phase_status_assessment(
+        status: str,
+        *,
+        phase: str = "loading",
+        confidence: float = 0.9,
+    ) -> dict:
+        return {
+            "phases": [
+                {
+                    "key": phase,
+                    "motion_status": status,
+                    "confidence": confidence,
+                    "available": status in {"clear", "subtle"},
+                }
+            ],
+            "phase_measurements": {},
+        }
+
     def test_personal_baseline_flags_large_session_relative_change(self) -> None:
         current = self._measurement_assessment(14.0)
         references = [
@@ -150,6 +169,49 @@ class ServeFeedbackTests(unittest.TestCase):
         feedback = personal_baseline_feedback(current, references)
 
         self.assertEqual(feedback["status"], "building_personal_baseline")
+        self.assertEqual(feedback["cues"], [])
+
+    def test_personal_baseline_flags_missing_loading_against_visible_pattern(self) -> None:
+        current = self._phase_status_assessment("not_observed")
+        references = [
+            self._phase_status_assessment(status)
+            for status in ("subtle", "clear", "subtle", "clear", "subtle")
+        ]
+
+        feedback = personal_baseline_feedback(current, references)
+
+        self.assertEqual(feedback["status"], "session_relative_observations")
+        self.assertEqual(len(feedback["cues"]), 1)
+        self.assertEqual(
+            feedback["cues"][0]["measurement_key"],
+            "loading_motion_status",
+        )
+        self.assertIn("If that was unintended", feedback["cues"][0]["message"])
+
+    def test_personal_baseline_does_not_coach_unassessable_phase(self) -> None:
+        current = self._phase_status_assessment(
+            "unable_to_assess",
+            confidence=0.0,
+        )
+        references = [
+            self._phase_status_assessment("clear") for _ in range(5)
+        ]
+
+        feedback = personal_baseline_feedback(current, references)
+
+        self.assertEqual(feedback["status"], "building_personal_baseline")
+        self.assertEqual(feedback["cues"], [])
+
+    def test_personal_baseline_accepts_no_motion_as_normal_personal_pattern(self) -> None:
+        current = self._phase_status_assessment("not_observed", phase="upward_drive")
+        references = [
+            self._phase_status_assessment("not_observed", phase="upward_drive")
+            for _ in range(5)
+        ]
+
+        feedback = personal_baseline_feedback(current, references)
+
+        self.assertEqual(feedback["status"], "within_recent_measurable_pattern")
         self.assertEqual(feedback["cues"], [])
 
     def test_analyzes_reliable_pose_sequence(self) -> None:

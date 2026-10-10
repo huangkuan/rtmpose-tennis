@@ -1390,6 +1390,26 @@ session emits no live coaching cue; the second emits one conditional,
 session-relative arm-extension cue. Silence is intentional when there are not
 five reliable comparable reference measurements or no defensible change is
 present.
+
+### 44. Personal phase-pattern feedback
+
+Continuous field sessions do not always resolve enough frame-bound loading and
+drive measurements for numeric comparison, but the confidence-gated phase
+status still distinguishes visible movement from reliable absence and tracking
+failure. `personal_baseline_v3` therefore compares loading and upward-drive
+statuses with the same player's recent assessable serves.
+
+A cue requires five prior comparable phase statuses, at least 70% subtle or
+clear movement in those references, and a current `not_observed` status with at
+least 55% confidence. `unable_to_assess` is excluded from both the current signal
+and reference set. The cue remains conditional and describes a change from the
+player's own pattern rather than a universal technique fault.
+
+Streaming replay retains the exact 16 and 12 serve peaks. The first session
+identifies four serves with loading movement absent relative to its earlier
+pattern. The second identifies one such loading serve, two serves with upward
+drive absent relative to its earlier pattern, and retains the single plausible
+arm-extension cue. The overlay presents at most one cue per serve.
 # Development history
 
 This file is a chronological research log. Some early commands refer to the

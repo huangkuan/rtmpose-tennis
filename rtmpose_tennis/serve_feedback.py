@@ -1736,6 +1736,16 @@ COACHING_PLAUSIBLE_RANGES = {
     "landing_to_finish_time": (0.0, 0.80),
     "hip_offset_from_feet_at_finish": (0.0, 2.50),
 }
+COACHING_PHASE_PRIORITY = (
+    "loading",
+    "upward_drive",
+)
+COACHING_PHASE_STATUS_SCORE = {
+    "not_observed": 0.0,
+    "subtle": 1.0,
+    "clear": 2.0,
+}
+COACHING_PHASE_ACTIVE_REFERENCE_FRACTION = 0.70
 
 
 def _coaching_measurement_is_plausible(item: dict[str, Any]) -> bool:
@@ -1744,6 +1754,34 @@ def _coaching_measurement_is_plausible(item: dict[str, Any]) -> bool:
         return True
     value = float(item["value"])
     return bounds[0] <= value <= bounds[1]
+
+
+def _assessable_phase_statuses(
+    assessment: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    return {
+        str(item["key"]): item
+        for item in assessment.get("phases", [])
+        if item.get("motion_status") in COACHING_PHASE_STATUS_SCORE
+        and float(item.get("confidence", 0.0))
+        >= COACHING_MIN_MEASUREMENT_CONFIDENCE
+    }
+
+
+def _phase_status_coaching_message(phase_key: str) -> tuple[str, str]:
+    if phase_key == "loading":
+        return (
+            "This serve showed less visible loading movement than your recent "
+            "reliably tracked serves. If that was unintended, settle into a "
+            "clear loaded position before driving upward.",
+            "Loading movement not observed versus recent pattern",
+        )
+    return (
+        "This serve showed less visible upward-drive movement than your recent "
+        "reliably tracked serves. If that was unintended, move continuously "
+        "from loading into the upward reach.",
+        "Upward drive not observed versus recent pattern",
+    )
 
 
 def _available_measurements(
@@ -1833,8 +1871,13 @@ def personal_baseline_feedback(
     """Compare one serve with reliable measurements from the same player."""
     current = _available_measurements(assessment)
     reference = [_available_measurements(item) for item in reference_assessments]
+    current_phases = _assessable_phase_statuses(assessment)
+    reference_phases = [
+        _assessable_phase_statuses(item) for item in reference_assessments
+    ]
     cues: list[CoachingCue] = []
     comparable_measurements = 0
+    comparable_phase_patterns = 0
     for key in COACHING_MEASUREMENT_PRIORITY:
         measurement = current.get(key)
         if measurement is None:
@@ -1876,14 +1919,58 @@ def personal_baseline_feedback(
             )
         )
 
-    priority = {key: index for index, key in enumerate(COACHING_MEASUREMENT_PRIORITY)}
+    for phase_key in COACHING_PHASE_PRIORITY:
+        current_phase = current_phases.get(phase_key)
+        if current_phase is None:
+            continue
+        samples = [item[phase_key] for item in reference_phases if phase_key in item]
+        if len(samples) < PERSONAL_BASELINE_MIN_SAMPLES:
+            continue
+        comparable_phase_patterns += 1
+        reference_scores = np.asarray(
+            [COACHING_PHASE_STATUS_SCORE[item["motion_status"]] for item in samples],
+            dtype=np.float64,
+        )
+        active_fraction = float(np.mean(reference_scores >= 1.0))
+        if (
+            current_phase["motion_status"] != "not_observed"
+            or active_fraction < COACHING_PHASE_ACTIVE_REFERENCE_FRACTION
+        ):
+            continue
+        baseline_median = float(np.median(reference_scores))
+        if baseline_median < 1.0:
+            continue
+        message, short_message = _phase_status_coaching_message(phase_key)
+        cues.append(
+            CoachingCue(
+                phase=phase_key,
+                measurement_key=f"{phase_key}_motion_status",
+                direction="lower",
+                value=0.0,
+                baseline_median=baseline_median,
+                difference=-baseline_median,
+                unit="ordinal_motion_status",
+                confidence=min(
+                    float(current_phase["confidence"]),
+                    float(np.median([float(item["confidence"]) for item in samples])),
+                ),
+                salience=1.0 + active_fraction,
+                message=message,
+                short_message=short_message,
+            )
+        )
+
+    cue_priority = COACHING_MEASUREMENT_PRIORITY + tuple(
+        f"{key}_motion_status" for key in COACHING_PHASE_PRIORITY
+    )
+    priority = {key: index for index, key in enumerate(cue_priority)}
     cues.sort(
-        key=lambda item: (-item.salience, priority[item.measurement_key])
+        key=lambda item: (-item.salience, priority.get(item.measurement_key, len(priority)))
     )
     selected = cues[:maximum_cues]
     if selected:
         status = "session_relative_observations"
-    elif comparable_measurements:
+    elif comparable_measurements or comparable_phase_patterns:
         status = "within_recent_measurable_pattern"
     else:
         status = "building_personal_baseline"
@@ -1893,6 +1980,7 @@ def personal_baseline_feedback(
         "reference_serves": len(reference_assessments),
         "minimum_reference_samples_per_measurement": PERSONAL_BASELINE_MIN_SAMPLES,
         "comparable_measurements": comparable_measurements,
+        "comparable_phase_patterns": comparable_phase_patterns,
         "interpretation": (
             "Personal consistency feedback only; it is not a universal "
             "technique grade or injury-risk assessment."
@@ -2051,7 +2139,7 @@ def analyze_pose_log(
             ),
         },
         "coaching_layer": {
-            "version": "personal_baseline_v2",
+            "version": "personal_baseline_v3",
             "maximum_cues_per_serve": 1,
             "minimum_reference_samples_per_measurement": (
                 PERSONAL_BASELINE_MIN_SAMPLES
@@ -2060,6 +2148,14 @@ def analyze_pose_log(
             "plausible_measurement_ranges": {
                 key: {"minimum": bounds[0], "maximum": bounds[1]}
                 for key, bounds in COACHING_PLAUSIBLE_RANGES.items()
+            },
+            "phase_pattern_feedback": {
+                "phases": list(COACHING_PHASE_PRIORITY),
+                "minimum_reference_samples": PERSONAL_BASELINE_MIN_SAMPLES,
+                "minimum_active_reference_fraction": (
+                    COACHING_PHASE_ACTIVE_REFERENCE_FRACTION
+                ),
+                "trigger_status": "not_observed",
             },
             "scope": (
                 "same-player consistency observations with robust session-relative "
