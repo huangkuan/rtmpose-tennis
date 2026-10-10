@@ -883,3 +883,487 @@ end-to-end F1. Coverage varies materially by held-out video: 100% for `pro.mov`,
 33.3% for `kid.mp4`. The accepted `kid.mp4` subset is still just 1/2 correct,
 confirming that broader player and non-groundstroke training data are needed
 before real-time audible decisions.
+
+### 27. Separate pose-only serve detection baseline
+
+Serve detection now has a separate offline module and annotation set, leaving
+the groundstroke recognizer unchanged. The initial dataset contains 25 complete
+right-handed serves from three source videos and ten players: one dominant-side
+compilation, one rear three-quarter view, and one rear view. The detector uses
+torso-normalized pose only. Its activation combines the ordered rise of the
+non-dominant toss wrist with dominant-wrist speed and elevation; a whole-body
+motion penalty reduces false peaks caused by hard cuts between players.
+
+The first unconstrained experiment reported 90.2% F1 at IoU 0.30, but visual
+review invalidated that result. It selected recovery frames at 13.67 seconds for
+Coco Gauff and 20.57 seconds for Jessica Pegula even though their true contacts
+were 12.60–12.70 and 19.60–19.70. In both cases, torso-scale collapse inflated
+normalized wrist velocity. Because the original score was additive, erroneous
+speed could outweigh a dominant wrist positioned near the stomach. That result
+is withdrawn rather than retained as a valid baseline.
+
+The corrected detector gates contact candidates on stable torso scale, dominant
+wrist confidence, dominant-wrist elevation, dominant-wrist speed, prior toss
+evidence, and minimum observation history. Within one serve burst, it selects
+the last similarly strong valid acceleration peak instead of an unconstrained
+global maximum. Full serve boundaries are then estimated separately around the
+validated contact. Coco is now selected at 12.605 seconds and Jessica at 19.670
+seconds, both inside their manually verified contact ranges.
+
+Evaluation still uses an outer leave-one-video-out protocol. For each held-out
+video, the threshold quantile, minimum event separation, and contact-relative
+window are selected using only the other two videos. At event IoU 0.30, the
+corrected detector matches all 25 serves with exactly 25 proposals: 100.0%
+precision, recall, and F1. Mean matched IoU is 0.726, mean start error is 347 ms,
+and mean end error is 169 ms. At strict IoU 0.50, 23/25 match for 92.0% F1.
+
+All eight contacts in `eight_female.mp4` have now been independently reviewed.
+Four predictions fall inside the exact manually verified ranges. The other four
+are outside by 5, 8, 29, and 44 ms, so all eight are within 50 ms and the mean
+outside-range distance is 11 ms. These labels were added after the validity
+gates were fixed and were not used to retune the detector.
+
+The six contacts in rear three-quarter `r_m_black.mp4` were reviewed next,
+again without changing the detector. All six serve intervals remain detected,
+but none of the pose peaks falls inside its narrow verified impact range. Three
+are within 50 ms; errors are 202, 42, 25, 54, 27, and 225 ms, with five of six
+estimates early. This is direct evidence that a pose-motion peak is a
+view-dependent contact-phase proxy rather than an exact racket–ball impact
+detector. Across the 14 verified impacts so far, 4 are inside their exact ranges,
+11 are within 50 ms, mean outside-range error is 47 ms, and maximum error is
+225 ms. No thresholds were changed after seeing these contact labels.
+
+The variable-view `r_male_green.mp4` source was subsequently removed from the
+primary benchmark and retained only as a stress test. Its third and fourth
+serves change from rear-right to rear-left, so treating the full clip as one
+fixed rear camera view would conceal an important variable.
+
+A replacement straight-rear source, `r_m.mp4`, was evaluated as a genuine blind
+test. Its pose log and two interval predictions were frozen before its six serve
+and contact labels were supplied. At IoU 0.30, the frozen detector matches only
+2/6 serves with 2 proposals: 100.0% precision, 33.3% recall, and 50.0% F1. At
+IoU 0.50, only 1/6 matches for 25.0% F1. One predicted contact-phase estimate is
+47 ms from the nearest verified impact; the other is 715 ms early.
+
+This failure exposes cadence overfitting in the first detector. Its frozen
+minimum separation is 2.2 seconds, while consecutive contacts in `r_m.mp4` are
+only 1.36–1.78 seconds apart, so neighboring serves are suppressed by design.
+The first serve also begins at the first video frame, conflicting with the
+detector's 0.75-second startup-history requirement. The result is preserved as
+the version-one blind benchmark. Any detector revised using this evidence must
+be called version two and evaluated on another untouched source before making a
+new generalization claim.
+
+### 28. Short-debounce serve detector version two
+
+Version two addresses the cadence failure by reducing the global 2.2-second
+suppression to a 0.60–0.90-second same-motion debounce. Contact-like bursts can
+therefore re-arm after the pose activity falls or an edited transition creates
+a new burst. The 0.75-second startup-history gate is removed. Toss-arm history
+continues to strengthen activation, but it is no longer mandatory because rear
+views sometimes occlude or misassign that wrist. Stable torso scale, dominant
+wrist confidence, elevation, and speed remain hard validity requirements.
+
+After the version-one blind result was frozen, `r_m.mp4` became development
+data for version two. With a fixed 0.75-second debounce and an interval extending
+0.90 seconds before and 0.60 seconds after the pose peak, version two produces
+six proposals and matches all six serves at IoU 0.30. At IoU 0.50, 4/6 match.
+This is a correction of edited-serve cadence, not a new blind generalization
+result.
+
+Exact impact timing remains unresolved. The six pose estimates are inside or
+outside their verified impact ranges by 0, 126, 47, 409, 28, and 715 ms. Only
+one falls inside its exact range and three are within 50 ms. The version-two
+change therefore repairs serve event detection but does not convert the pose
+peak into a reliable racket–ball impact measurement. Another untouched video
+is required for the next blind test.
+
+These perfect small-sample event results must not be interpreted as production
+accuracy. There are only three source videos, all players are right-handed,
+each camera view has very limited source diversity. The failed straight-rear
+blind test confirms that successful leave-one-source-out results on the initial
+data did not capture changes in editing cadence and startup conditions.
+
+The benchmark is reproduced with:
+
+```bash
+python -m rtmpose_tennis.serve_detection \
+  --pose-dir ./data/output/serve \
+  --annotations ./data/serve_annotations \
+  --report ./data/output/serve/serve-detection-baseline.json
+```
+
+Like the existing stroke research modules, this work is offline and adds no
+runtime cost to the real-time application.
+
+### 29. Version-two frozen Federer blind evaluation
+
+On 2026-09-11 the user supplied five serve intervals and verified contact ranges
+for normal-speed rear-view `rf_0_25.mp4`. Predictions had been saved on 2026-09-10
+with parameters (threshold quantile 0.0, separation 0.75 s, before 0.9 s, after
+0.6 s). Evaluation used those saved intervals directly without rerunning inference
+or tuning. Frozen video, pose, timestamp, and inference/detector code hashes were
+verified. Source role is blind_test and remains excluded from parameter selection.
+
+All five serves match at both IoU 0.30 and 0.50 with zero extra proposals or
+misses: precision, recall, and F1 are 100% on this source. Individual IoUs range
+from 0.789 to 0.835. Against user contact ranges, pose peaks are early by 87, 77,
+33, 13, and 12 ms (rounded distance to the nearest range boundary). None lies
+inside the supplied range; three are within 50 ms and all five within 100 ms.
+At approximately 30 fps a frame spans 33 ms, so subframe numerical differences
+should not be interpreted as equivalent visual timing precision.
+
+Report: `data/output/serve/rf_0_25-v2-blind-evaluation.json`. This is a successful
+single-source event evaluation; exact contact and broader generalization remain
+unproven. Future changes informed by these labels must preserve this frozen result.
+
+
+### Woman rear-to-rear-left blind result (2026-09-11)
+
+User provided four independent serve/contact labels for woman_r.mp4. Saved
+version-two proposals were scored directly without inference or tuning; all frozen
+artifact hashes verified. Both IoU 0.30 and 0.50 match 4/4 with zero misses or
+extra proposals (precision/recall/F1 100% on this clip). IoUs range 0.710–0.781.
+Contact estimates are 67 ms early, 23 ms early, inside, inside relative to the
+user ranges; three within 50 ms, all four within 100 ms. Frame spacing is about
+33 ms, limiting interpretation of fine timing. Predictions remain unchanged.
+
+Labels and manifest now mark blind_test with evaluation_group
+variable_camera_stress_test, excluded from parameter selection. Report:
+`data/output/serve/woman_r-v2-blind-evaluation.json`. Keep separate from the
+fixed-camera Federer result; no per-serve camera assignments were supplied.
+This supports detection on this particular changing-view clip, not general
+camera-motion robustness. Await next user direction; preserve blind results
+if future development uses these labels.
+
+### 30. Confidence-gated rear-view feedback prototype
+
+The first field product was narrowed to one fixed, approximately straight-rear
+camera because that is the shortest path through the existing real-time pose
+pipeline and rear-family annotations. `rtmpose_tennis.serve_feedback` now turns
+an unlabeled pose log into automatic version-two serve proposals and descriptive
+per-serve observations: visible leg compression, loading-to-overhead timing,
+shoulder-to-hip tilt, visible hitting-arm extension, and finish centering. It
+also reports per-session medians, ranges, and median absolute deviations.
+
+Each observation has its own joint-visibility and completeness gate. The report
+withholds a value when the required landmarks are unstable, and explicitly
+describes the outputs as projected 2D observations rather than 3D biomechanics,
+forces, exact impact, or technique grades. Existing annotation files can still
+be supplied for development evaluation, but a field session no longer requires
+manual labels.
+
+On the untouched frozen Federer pose log, fully automatic mode finds the same
+five serve proposals as version two and makes all five observations available
+for all five serves. On the sparse edited straight-rear `r_m.mp4` annotated
+intervals, leg compression and its timing are withheld on all six serves;
+hitting-arm extension is withheld on three. This is preferable to manufacturing
+precise-looking feedback from unstable poses. The results are saved in
+`data/output/serve/rf_0_25-rear-feedback-auto.json` and the annotated development
+reports beside it.
+
+New pose logs retain absolute image-space hip and shoulder centers in addition
+to body-relative keypoints. That enables later whole-body landing translation
+measurements without invalidating older logs. The current finish-centering metric
+uses the hip-centered foot midpoint and does not claim forward landing distance.
+
+`--rear-serve-feedback` now feeds live normalized pose records into the same
+version-two detector and prints/displays a compact assessment after 0.75 seconds of peak
+stabilization; measurements use up to 0.60 seconds of post-peak motion. Streaming the frozen Federer pose log through
+this online class emits exactly five assessments at the five frozen peak times,
+without duplicates. The offline command remains useful for the complete JSON
+report and session-level consistency statistics.
+
+Six focused unit tests pass across serve detection and feedback. The remaining
+field-product gap is physical validation: run live mode on court and measure
+camera framing failures, latency, false proposals, and observation availability
+under ordinary lighting and clothing.
+
+### 31. User-run `r_m.mp4` live-path check
+
+The user ran `r_m.mp4` through the new application and produced
+`data/output/serve/r_m-session.jsonl` with 216 pose records. Fully automatic
+analysis proposes six serves. Against the pre-existing manual intervals, all six
+match at IoU 0.50 with no extras or misses; individual IoUs are 0.593–0.853.
+The body-motion peaks are 15, 22, 48, 71, 0, and 48 ms outside the verified
+contact ranges, so five of six are within 50 ms and all are within 100 ms. They
+remain overhead-phase proxies rather than measured racket–ball contact.
+
+The wide automatic proposal window initially let an edit from the prior serve
+inflate a loading measurement. Loading analysis now uses at most the final 0.80
+seconds before the overhead phase and, when new absolute hip anchors are present,
+starts after the most recent large image-space discontinuity. On the corrected
+automatic report, leg compression and loading timing are withheld for all six
+edited serves; shoulder-to-hip tilt and finish centering are available for all
+six, and hitting-arm extension for five. This confirms that confidence gating
+works, but the edited compilation is not a substitute for a continuous physical
+court session. Reports: `r_m-session-feedback.json` and
+`r_m-session-labeled-check.json` in `data/output/serve/`.
+
+### 32. Second-person identity lock on `woman_practice.mp4`
+
+The first user run confirmed brief identity switches from the server on the left
+to the coach on the right, including clear coach poses around 8.63 and 22.24
+seconds. The final serve's finish-centering value was therefore invalid. Ranking
+the largest or most central detected person independently at every detector
+refresh caused the switch.
+
+Player initialization now accepts `--player-region {auto,left,center,right}`.
+When a region is supplied it biases the opening detection, while later refreshes
+weight candidates by displacement from the existing tracked crop. A full MPS
+replay with `--player-region left` wrote 522 pose records with no hip centers on
+the coach's side of the frame.
+
+The continuous-session detector also uses a 1.20-second minimum separation and
+waits 0.75 seconds before committing a live peak. This suppresses a recovery-arm
+duplicate at 3.00 seconds while preserving all eight serves in the corrected
+`woman_practice` log, all six in `r_m-session`, and all five in the frozen Federer
+log. The corrected report is
+`data/output/serve/woman_practice-player-lock-feedback.json`.
+
+### 33. Frozen `rf_practice.mp4` rear-view predictions
+
+The user supplied a 61.79-second, 1280x720, 29.97 fps normal-speed Federer
+practice clip from `https://www.youtube.com/watch?v=kGWdoNobnCM`. A fixed rear
+camera keeps the foreground server visible; a second player remains far across
+the net. The corrected live path ran with `--player-region center`, logged 1,291
+poses, and emitted 11 serve assessments. Offline automatic analysis independently
+returned the same 11 peaks. After the user counted only 10 serves, a five-frame
+sequence audit identified the 28.94-second proposal as a false positive caused by
+a casual backhand between serves. The other 10 proposals show complete serve
+sequences. No logged hip center entered the distant-player region
+at the top of the frame (`hip_center_y < 300`).
+
+The prediction report was frozen before receiving any labels at
+`data/output/serve/rf_practice-predictions-before-labeling.json`; the raw pose log
+is `data/output/serve/rf_practice-session.jsonl`. The user's independent labels
+confirm 10 serves. At both IoU 0.30 and 0.50, the frozen detector matches all 10,
+with one false positive and no misses: precision 90.9%, recall 100%, F1 95.2%,
+and mean IoU 0.821. Mean start/end boundary errors are 144/184 ms.
+
+Contact timing is materially weaker. None of the 10 body-motion peaks falls
+inside the manually verified contact range; three are within 50 ms, with 120 ms
+mean and 223 ms maximum outside-range error. Most peaks are early. Continue to
+call this an overhead/body-motion proxy and do not present it as racket-ball
+contact. Evaluation report:
+`data/output/serve/rf_practice-v2-blind-evaluation.json`.
+
+### 34. Serve-sequence gate for the casual backhand
+
+After preserving the blind result, `rf_practice.mp4` became development data for
+the observed false-positive class. The field detector now rejects an overhead
+candidate only when all three preparation signals are absent: a toss peak at
+least 0.15 seconds before the candidate, at least 1.00 torso unit of hitting-wrist
+rise in the preceding 0.90 seconds, or a hitting wrist at least 1.00 torso unit
+above the shoulder. The alternatives keep edited clips whose preparation is
+truncated.
+
+The gate runs after motion-peak separation so a weaker peak from the same casual
+backhand cannot replace the rejected strongest peak. Saved-log replay now emits
+10 assessments for `rf_practice`, matching all 10 labels at IoU 0.50 with zero
+false positives or misses. Counts remain 8 for `woman_practice`, 6 for the user
+`r_m` session, 5 for `rf_0_25`, and 4 for `woman_r`. This is a post-label
+development result, not a new blind result. Report:
+`data/output/serve/rf_practice-v3-sequence-gate-evaluation.json`.
+
+### 35. Confidence-gated body-phase estimator
+
+The feedback stage now produces a separate five-landmark body timeline for each
+detected serve: maximum visible loading, upward drive, overhead extension,
+landing, and finish. Loading uses the minimum stable projected knee angle;
+upward drive requires sustained knee extension; overhead extension combines
+hitting-wrist height with elbow extension; landing requires a visible
+airborne-to-ground foot trajectory in absolute image coordinates; and finish
+uses the lowest stable full-body motion late in the interval. Each landmark has
+its own joint-confidence gate. Missing or ambiguous phases are withheld, and
+adjacent-phase durations are emitted only when both endpoints are available.
+
+A minimum 80 ms post-overhead recovery interval prevents noisy takeoff frames
+from being reported as landing. An upward-drive landmark within 80 ms of
+overhead extension is also withheld because the video did not resolve the two
+phases separately. The live overlay reports how many of the five landmarks were
+resolved, while the offline terminal and JSON reports include the full timeline,
+durations, confidence values, and session availability.
+
+Development replay covers 33 automatic serves across `rf_practice`,
+`woman_practice`, `r_m`, `rf_0_25`, and `woman_r`, with zero temporal-order
+violations. Older `rf_0_25` and `woman_r` logs lack absolute anchors, so landing
+is correctly unavailable there. This is a structural and confidence-gating
+check rather than an accuracy result because no body-phase ground truth has been
+annotated. Reports:
+`data/output/serve/rf_practice-v4-body-phases.json` and
+`data/output/serve/body-phase-development-validation.json`.
+
+### 36. Offline phase-review and evaluation workflow
+
+Physical court validation can be deferred without blocking phase development.
+`rtmpose_tennis.serve_phase_review` now provides a frame-level OpenCV reviewer
+for the existing videos. It keeps phase labels separate from frozen serve-event
+and contact annotations, saves after navigation, resumes an existing file, and
+supports explicit `pending`, `labeled`, and `unavailable` states. Automatic
+phase estimates remain hidden by default so the first review can be independent.
+
+The evaluator compares only manually labeled landmarks, reports prediction
+coverage, per-phase median and mean absolute error, the proportion within a
+configurable tolerance, and any temporal-order violations in the labels. A
+10-serve template for `rf_practice.mp4` is prepared at
+`data/serve_phase_annotations/rf_practice.json`. This allows five initial serves
+to be reviewed now; the remaining serves can be retained as a small confirmation
+set after any heuristic adjustments.
+
+### 37. First-five phase calibration and frozen holdout
+
+The user independently reviewed all five phases on `rf_practice` serves 1–5;
+serves 6–10 remain pending. The version-one baseline covered 20/25 calibration
+landmarks. Median errors were 63 ms for loading, 38 ms for upward drive, 129 ms
+for overhead extension, 29 ms for landing, and 337 ms for finish.
+
+Frame inspection showed that the shoulder-width scale contracts sharply during
+rapid overhead motion. The normalized wrist could therefore exceed the generic
+coordinate bound even when its image-space location was correct. Version two
+reconstructs image-space joints from each logged hip anchor, shoulder direction,
+and scale, then normalizes wrist height with a stable pre-overhead scale. It also
+retains motion through 1.05 seconds after the detector peak and defines the
+finish measurement as a stable full-body sample near the calibrated recovery
+time after landing.
+
+On the same five calibration serves, version two covers 21/25 landmarks. Median
+errors are 63 ms loading, 38 ms upward drive, 29 ms overhead extension, 28 ms
+landing, and 54 ms finish. Twenty of 25 labeled landmarks are both available and
+within 100 ms. Missing loading/drive on serve 1 is appropriate because the pose
+log has a 301 ms sample gap across those labels. These figures are training
+results. Predictions for serves 6–10 were frozen before their labels, with pose,
+label-state, and code hashes, in
+`data/output/serve/rf_practice-v5-phase-predictions-before-holdout-labeling.json`.
+Calibration evaluation:
+`data/output/serve/rf_practice-v5-phase-calibration-first-five.json`.
+
+### 38. Frozen phase holdout result
+
+The user independently labeled serves 6–10 after version-two predictions and
+their code/pose hashes were frozen. The first-five calibration labels were
+unchanged. On 25 held-out landmarks, prediction coverage is 76% and median error
+among available estimates is 62 ms. Loading is available and within 100 ms on
+4/5 serves, with 66 ms median error. Overhead extension is available and within
+100 ms on 5/5, with 5 ms median error. Landing is available on 4/5, within 100 ms
+on 3/5, with 77 ms median error. Upward drive is intentionally selective: 2/5
+are available, one within 100 ms, and their median error is 55 ms.
+
+Finish fails the held-out definition check: it is available on 4/5 but none are
+within 100 ms, with 272 ms median error. Visual audit shows the calibration set
+used a later settled/walking posture while the holdout set used an earlier
+follow-through posture shortly after landing. This is an annotation-definition
+failure rather than evidence for a universal fixed finish delay. Preserve the
+result and replace the point-valued finish landmark with a recovery interval or
+two explicit events before coaching development. Report:
+`data/output/serve/rf_practice-v5-phase-holdout-evaluation-serves-6-10.json`.
+The combined calibration-plus-holdout report is
+`data/output/serve/rf_practice-v5-phase-evaluation-all-ten.json`.
+
+### 39. Corrected follow-through completion definition
+
+The user clarified that left lead-foot contact had been used as the cue for both
+Landing and Finish. Landing was correct, but Finish had no independent event.
+The original annotation file and failed evaluation remain preserved. Only the
+ten Finish fields were reset; the other 40 phase labels were unchanged.
+
+Finish is now defined as follow-through completion: the first frame after
+landing where the right hitting wrist completes its main downward motion at the
+first clear low point, before rising, settling, or ordinary recovery. Corrected
+labels place this event 0–167 ms after landing on all ten serves. Version three
+replaces the learned 480 ms delay with a confidence-gated wrist trajectory. It
+searches for the first local downward extremum after landing and withholds the
+phase when the wrist trajectory is too weak.
+
+On all ten corrected examples, follow-through completion is available on 9/10,
+within 100 ms on 7/10, and has 91 ms median absolute error. This is post-label
+development evidence because all ten corrected labels informed the definition
+and implementation. A new source is required for unbiased validation. Reports:
+`data/output/serve/rf_practice-v6-wrist-finish-development.json` and
+`data/output/serve/rf_practice-v6-corrected-phase-development-evaluation.json`.
+Recovery remains an interval after this event and should be measured separately.
+
+### 40. Phase-bound measurement foundation
+
+The body timeline now feeds a separate `phase_measurements_v1` layer. This layer
+does not judge technique. It attaches reproducible 2D values to the phase where
+they have a clear meaning: projected knee angle and compression at loading;
+loading-to-drive time, knee-extension gain, and projected extension rate during
+upward drive; hitting-elbow angle, wrist height, and shoulder-to-hip tilt at
+overhead extension; overhead-to-landing time, lateral hip-to-foot offset, and
+projected knee angle at landing; and landing-to-follow-through time, hitting
+wrist offset, and hip-to-foot offset at follow-through completion.
+
+Each frame-bound measurement requires an available phase, a pose sample within
+80 ms, and reliable required joints. Image-anchored distances are divided by a
+stable pre-overhead shoulder width so transient shoulder-width contraction at
+the overhead action does not inflate the result. Missing values remain explicit
+rather than being imputed. The report also aggregates each metric across the
+session with availability, median, range, and median absolute deviation.
+
+On the ten `rf_practice` serves, loading angle is available on 8/10, all three
+upward-drive measurements on 5/10, overhead elbow angle and wrist height on
+10/10, overhead-to-landing time on 8/10, landing posture measurements on 7/10,
+and frame-bound follow-through posture measurements on 5/10. The lower finish
+posture coverage follows the intentionally lower phase-only wrist threshold;
+measurement values still require the standard confidence threshold. These are
+development coverage figures from the same source used to design the phase
+estimator. They are not accuracy estimates or coaching thresholds. Report:
+`data/output/serve/rf_practice-v7-phase-measurements-development.json`.
+
+### 41. Conservative personal-baseline coaching
+
+The first feedback rules compare a serve with the same player's recent reliable
+measurements instead of applying unvalidated professional ideal ranges. Live
+feedback requires five prior comparable serves for a metric. Offline development
+reports use every other serve in the session as a leave-one-out reference, which
+prevents the evaluated serve from pulling its own baseline toward itself.
+
+The baseline is the median and variability is the median absolute deviation. A
+cue requires a difference greater than 3.5 median absolute deviations and 1.5
+times a unit-specific measurement-noise floor. Both the current measurement and
+reference samples require at least 55% confidence. A direction allow-list keeps
+the layer from treating changes such as higher wrist position or greater elbow
+extension as problems without supporting evidence. At most one cue is shown for
+each serve, ranked by its margin beyond the robust threshold. The cue remains
+conditional: it tells the player what differed and offers a simple focus only
+when the change was unintended.
+
+The first permissive replay spoke on 9/10 serves and was rejected as too noisy.
+After the conservative gates, the ten-serve `rf_practice` replay speaks only on
+serves 3 and 4. Their visible leg-compression values are 12.7 and 19.0 degrees,
+compared with a leave-one-out session median of 36.4 degrees. The output asks the
+player to establish a clear loaded position if the difference was unintended.
+This verifies rule behavior on a development session; it does not establish that
+Federer's casual serves are technically deficient or validate the cue's effect.
+Report:
+`data/output/serve/rf_practice-v8-personal-baseline-coaching-development.json`.
+
+### 42. First-court replay and image-space leg motion
+
+The first two continuous rear-view court recordings exposed a coordinate-system
+failure in the loading and upward-drive phases. Ankles that remained visible in
+the saved video could exceed the generic torso-normalized coordinate bound when
+the tracked person crop contracted. Those frames were incorrectly reported as
+`unable_to_assess`. Version four reconstructs the leg joints in absolute image
+coordinates whenever the pose log contains hip and shoulder anchors. Joint
+scores and temporal coverage still gate every result.
+
+The upward-drive estimate now uses two body-only signals: projected knee
+extension and sustained upward image-space movement of the hip midpoint. The
+hip displacement is divided by body scale; motion below 0.05 scale is treated as
+not observed, 0.05–0.15 as subtle, and at least 0.15 as clear. Apparent rises
+above 0.40 scale are rejected as tracking discontinuities. This value describes
+visible 2D body rise and must not be interpreted as jump height, because forward
+movement and rear-camera perspective also affect it.
+
+On the regenerated reports, the 16-serve first session has loading statuses of
+1 clear, 8 subtle, 5 not observed, and 2 unable to assess. Its upward-drive
+statuses are 3 clear, 3 subtle, 8 not observed, and 2 unable to assess. The
+12-serve second session has no unassessable loading or drive results: loading is
+3 clear, 5 subtle, and 4 not observed; upward drive is 2 clear, 6 subtle, and 4
+not observed. These counts measure system coverage and observed motion, not
+serve quality. Streaming replay preserves all 16 and 12 reviewed serve events,
+with feedback emitted about 3.0–3.3 seconds after the overhead peak. Reports:
+`data/output/live/court-test-0-feedback.json` and
+`data/output/live/court-test-2-feedback.json`.

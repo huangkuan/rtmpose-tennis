@@ -1,0 +1,13 @@
+{
+  "video": "serve/roger_federer_slowmo_720p.mp4",
+  "player_handedness": "right",
+  "camera_view": "rear",
+  "evaluation_role": "pending_labels",
+  "playback_speed": "slow_motion",
+  "slowdown_factor": null,
+  "player_scope": "single",
+  "time_unit": "seconds",
+  "timestamp_basis": "video_playback",
+  "notes": "Handedness and camera view supplied by the user. Intended for manual labeling; slowdown factor is unknown. Keep excluded from real-time detector evaluation until timing is resolved. Empty segments mean not yet labeled, not negative footage.",
+  "segments": []
+}

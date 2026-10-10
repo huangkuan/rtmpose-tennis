@@ -1,0 +1,17 @@
+{
+  "video": "serve/r_m.mp4",
+  "player_handedness": "right",
+  "camera_view": "straight_rear",
+  "evaluation_role": "v2_development",
+  "playback_speed": "normal",
+  "player_scope": "single",
+  "time_unit": "seconds",
+  "segments": [
+    {"start": 0.00, "end": 1.29, "label": "serve", "contact_start": 0.85, "contact_end": 0.89},
+    {"start": 1.63, "end": 2.72, "label": "serve", "contact_start": 2.26, "contact_end": 2.30},
+    {"start": 3.28, "end": 4.48, "label": "serve", "contact_start": 3.73, "contact_end": 3.79},
+    {"start": 4.77, "end": 6.05, "label": "serve", "contact_start": 5.48, "contact_end": 5.50},
+    {"start": 6.43, "end": 7.32, "label": "serve", "contact_start": 6.84, "contact_end": 6.91},
+    {"start": 7.86, "end": 9.07, "label": "serve", "contact_start": 8.62, "contact_end": 8.67}
+  ]
+}

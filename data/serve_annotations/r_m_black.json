@@ -1,0 +1,16 @@
+{
+  "video": "serve/r_m_black.mp4",
+  "player_handedness": "right",
+  "camera_view": "rear_three_quarter_dominant_side",
+  "playback_speed": "normal",
+  "player_scope": "single",
+  "time_unit": "seconds",
+  "segments": [
+    {"start": 1.42, "end": 2.99, "label": "serve", "contact_start": 2.57, "contact_end": 2.61},
+    {"start": 5.63, "end": 7.08, "label": "serve", "contact_start": 6.78, "contact_end": 6.81},
+    {"start": 9.60, "end": 11.26, "label": "serve", "contact_start": 10.73, "contact_end": 10.78},
+    {"start": 12.83, "end": 14.50, "label": "serve", "contact_start": 13.99, "contact_end": 14.02},
+    {"start": 16.05, "end": 17.62, "label": "serve", "contact_start": 17.21, "contact_end": 17.24},
+    {"start": 19.88, "end": 21.42, "label": "serve", "contact_start": 21.03, "contact_end": 21.06}
+  ]
+}

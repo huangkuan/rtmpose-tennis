@@ -1,0 +1,48 @@
+{
+  "video": "serve/rf_0_25.mp4",
+  "player_id": "roger_federer",
+  "player_handedness": "right",
+  "camera_view": "rear",
+  "evaluation_role": "blind_test",
+  "playback_speed": "normal",
+  "time_unit": "seconds",
+  "timestamp_basis": "video_playback",
+  "notes": "Five serve intervals and contact ranges manually supplied by user on 2026-09-11 after version-two predictions were frozen. Timestamps are video-playback seconds. Excluded from parameter selection.",
+  "segments": [
+    {
+      "start": 1.8,
+      "end": 3.69,
+      "label": "serve",
+      "contact_start": 3.09,
+      "contact_end": 3.11
+    },
+    {
+      "start": 5.38,
+      "end": 7.17,
+      "label": "serve",
+      "contact_start": 6.65,
+      "contact_end": 6.68
+    },
+    {
+      "start": 9.1,
+      "end": 11.0,
+      "label": "serve",
+      "contact_start": 10.31,
+      "contact_end": 10.34
+    },
+    {
+      "start": 16.38,
+      "end": 18.25,
+      "label": "serve",
+      "contact_start": 17.53,
+      "contact_end": 17.57
+    },
+    {
+      "start": 19.99,
+      "end": 21.87,
+      "label": "serve",
+      "contact_start": 21.2,
+      "contact_end": 21.24
+    }
+  ]
+}

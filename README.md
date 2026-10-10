@@ -290,6 +290,222 @@ proposal's dominant-wrist motion peak. Each held-video fold selects the window
 before/after the peak using only its training videos. Interval alignment remains
 the default because it currently performs better on the five-video benchmark.
 
+### Serve detection baseline
+
+Serve development is isolated from the groundstroke pipeline. Generate
+right-handed canonical pose logs for the clips described in
+`data/serve_annotations/manifest.json`, place them in `data/output/serve/`, and
+run the pose-only interval detector with:
+
+```bash
+python -m rtmpose_tennis.serve_detection \
+  --pose-dir ./data/output/serve \
+  --annotations ./data/serve_annotations \
+  --report ./data/output/serve/serve-detection-baseline.json
+```
+
+The signal models an ordered serve sequence: the toss wrist rises, followed by
+a fast, elevated dominant wrist. A candidate is rejected unless torso scale is
+stable and the dominant wrist has adequate confidence and is above the shoulder
+region. Prior toss evidence strengthens the score but is not a hard requirement,
+because the toss arm can be occluded or misassigned in rear views. When one
+motion burst contains several similarly strong acceleration peaks, the last
+valid peak represents the contact phase.
+This prevents an impossible preparation pose from winning solely because a
+normalization error created a large numerical speed. For each held-out source
+video, the event threshold, minimum event spacing, and contact-relative interval
+are selected using only the other two videos.
+
+The report keeps event detection and contact localization separate. It includes
+event precision/recall/F1 at IoU 0.30, a stricter IoU 0.50 check, boundary
+errors, proposed and missed intervals, camera view, and the parameters selected
+independently for each fold. If an annotation contains `contact_start` and
+`contact_end`, the report additionally checks whether the predicted contact
+falls inside that manually verified range.
+
+### Rear-view field feedback prototype
+
+The first field prototype targets one fixed, approximately straight-rear camera
+and a right-handed player. Record a live session while saving normalized poses:
+
+For the prepared field test, use the launcher from the repository root:
+
+```bash
+./scripts/run_rear_live_test.sh
+```
+
+It opens camera 0, runs the live rear-view coach, saves a timestamped pose log,
+and automatically creates an offline feedback report after you press `q` or
+Escape. Perform 10–15 serves in one continuous session. The first five reliable
+comparable serves build the live personal baseline, so feedback may begin on
+serve six or later. Keep the camera fixed and frame the player's feet, full
+overhead reach, and landing area. If the server is not centered or camera 0 is
+not the intended device, launch with, for example:
+
+```bash
+CAMERA_INDEX=1 PLAYER_REGION=left ./scripts/run_rear_live_test.sh
+```
+
+Outputs are stored under `data/output/live/`. The JSONL file is the pose record;
+the matching `-feedback.json` file is the offline audit. The test launcher uses
+the prepared Apple Silicon MPS/CPU split, falling back to CPU pose inference when
+MPS is unavailable. It can be pointed at another compatible environment with
+`RTMPOSE_PYTHON=/path/to/python` or given an explicit device with
+`POSE_DEVICE=cpu`.
+
+The equivalent command without the launcher is:
+
+```bash
+PYTORCH_ENABLE_MPS_FALLBACK=1 rtmpose-tennis \
+  --camera 0 --device mps --detector-device cpu --model small \
+  --detector-interval 30 --crop-margin 0.35 --tracking-alpha 0.35 \
+  --handedness right --rear-serve-feedback \
+  --pose-log ./data/output/rear-field-session.jsonl
+```
+
+If another person is visible, add `--player-region left`, `center`, or `right`
+according to where the server stands in the opening frame. The region hint only
+selects the initial person; subsequent detector refreshes favor the same tracked
+person.
+
+The live preview and terminal print compact measurements approximately 3.0–3.3
+seconds after the detector's body-motion peak. This stabilization interval lets
+the detector distinguish the preparation peak from the later overhead action.
+`--rear-serve-feedback` currently
+requires `--handedness right`. After stopping the recording, run the automatic
+session analyzer without manual annotations to save the complete per-serve data
+and session consistency summary:
+
+```bash
+python -m rtmpose_tennis.serve_feedback \
+  --pose-log ./data/output/rear-field-session.jsonl \
+  --video-name rear-field-session \
+  --camera-view rear \
+  --report ./data/output/rear-field-session-feedback.json
+```
+
+The field analyzer uses body-only serve proposals with a permissive preparation
+gate that rejects overhead motions lacking a toss lead, substantial hitting-wrist
+rise, or a clearly overhead wrist position. It then reports visible leg
+compression, loading-to-overhead timing, shoulder-to-hip tilt,
+visible hitting-arm extension, finish centering, and a session consistency
+summary. Every observation is gated by the confidence and completeness of its
+required joints; unavailable values are withheld. These are descriptive 2D
+rear-view measurements, not validated 3D biomechanics, forces, exact impact,
+or technique grades.
+
+Each detected serve also passes through `body_phase_v4`, a separate body-only
+phase layer. It estimates five ordered landmarks: maximum visible loading, the
+start of sustained upward drive, overhead extension, landing, and
+follow-through completion. The JSON report includes each phase time and
+confidence, adjacent-phase durations, and session-wide phase availability. The
+terminal output prints the same timeline. Landing requires the absolute image
+anchors written by newer pose logs; it is withheld for older logs. Overhead
+extension is based on wrist height and elbow extension and must not be
+interpreted as racket-ball contact.
+
+Loading and upward drive distinguish `clear`, `subtle`, `not_observed`, and
+`unable_to_assess`. Leg geometry uses reconstructed image-space joints when the
+pose log contains absolute anchors, so a changing person crop does not make a
+visible ankle look invalid. Upward drive combines projected knee extension with
+sustained upward movement of the hip midpoint. Hip rise is normalized by body
+scale, rejects implausibly large tracking jumps, and describes visible 2D motion;
+it is not jump height.
+
+`phase_measurements_v2` attaches objective measurements to the resolved phase
+frames. It records projected knee angle, visible compression, loading-to-drive
+timing and extension rate, visible hip rise, hitting-elbow angle, wrist height, shoulder-to-hip
+tilt, overhead-to-landing timing, lateral hip-to-foot offset, and
+landing-to-follow-through timing. Distances use a stable pre-overhead shoulder
+width when the pose log has image anchors. A phase sample must be within 80 ms
+of a pose frame, and both the phase and its required joints must pass their
+confidence gates. The report groups measurements by phase and adds a session
+summary with availability, median, range, and median absolute deviation. No
+good/bad thresholds or coaching claims are applied yet. Development report:
+`data/output/serve/rf_practice-v7-phase-measurements-development.json`.
+
+`personal_baseline_v1` adds the first conservative coaching layer. During a
+live session it waits for five earlier serves with the same reliable measurement
+before comparing the next serve. Offline reports use a leave-one-out session
+baseline. A measurement must have at least 55% confidence and exceed both a
+robust variability threshold and a unit-specific noise floor. The system emits
+at most one actionable cue per serve and ignores directions without a defensible
+body-only interpretation, such as unusually high arm extension. Its language is
+conditional and session-relative; it does not call a serve good, bad, safe, or
+injury-prone. On the ten casual `rf_practice` serves, the conservative replay
+speaks only on serves 3 and 4, where visible leg compression is substantially
+lower than the other measurable serves. Development report:
+`data/output/serve/rf_practice-v8-personal-baseline-coaching-development.json`.
+
+The original estimator was replayed on 33 automatically detected serves across
+five existing sources, with all available landmarks in the intended order. Five
+manually reviewed `rf_practice` serves now provide the first timing calibration.
+Version two reconstructs image-space arm positions with a stable pre-overhead
+body scale and samples the finish after the landing recovery. On those five
+calibration serves it covers 21/25 landmarks; median errors are 63 ms for
+loading, 38 ms for upward drive, 29 ms for overhead extension, 28 ms for landing,
+and 54 ms for finish. These are calibration results, not held-out accuracy.
+Predictions for serves 6–10 were frozen before their labels at
+`data/output/serve/rf_practice-v5-phase-predictions-before-holdout-labeling.json`.
+On those five held-out serves, overhead extension is available and within 100 ms
+on all five, with 5 ms median error. Loading is within 100 ms on four of five
+(66 ms median among available estimates), and landing on three of five (77 ms
+median). Upward drive remains conservative: two of five are available and one is
+within 100 ms. The original finish comparison was invalid because both review
+sessions had used left-foot contact as a second, inconsistently delayed cue for
+Finish. That result remains preserved in
+`data/output/serve/rf_practice-v5-phase-holdout-evaluation-serves-6-10.json`.
+
+The corrected definition calls Finish **follow-through completion**: the first
+resolved low point of the right hitting wrist after landing, before ordinary
+recovery. Relabeling changed no other phase and produced consistent
+landing-to-finish gaps of 0–167 ms. The version-three wrist-trajectory estimator
+is available on 9/10 serves, is within 100 ms on 7/10, and has 91 ms median error.
+Because all ten corrected labels informed this design, that is a development
+result and requires validation on a new source. Recovery remains a separate
+interval after follow-through completion. Reports:
+`data/output/serve/rf_practice-v6-wrist-finish-development.json` and
+`data/output/serve/rf_practice-v6-corrected-phase-development-evaluation.json`.
+
+When court access is unavailable, review phases on the existing fixed-rear
+Federer practice clip. The prepared annotation file resumes automatically after
+every save:
+
+```bash
+python -m rtmpose_tennis.serve_phase_review label \
+  --video ./data/input/serve/rf_practice.mp4 \
+  --serve-annotations ./data/serve_annotations/rf_practice.json \
+  --output ./data/serve_phase_annotations/rf_practice.json
+```
+
+Use `1`–`5` to select a phase, `m` to mark the displayed frame, and `u` when the
+phase cannot be located reliably. Use comma/period for single-frame movement,
+`j`/`l` for 0.1-second movement, space to play or pause, `p`/`n` to change serve,
+and `q` to save and exit. Estimates are hidden during labeling to avoid bias.
+After at least five serves are reviewed, evaluate the estimator with:
+
+```bash
+python -m rtmpose_tennis.serve_phase_review evaluate \
+  --predictions ./data/output/serve/rf_practice-v5-phase-predictions-before-holdout-labeling.json \
+  --labels ./data/serve_phase_annotations/rf_practice.json \
+  --report ./data/output/serve/rf_practice-v5-phase-holdout-evaluation.json
+```
+
+For a later non-blind diagnostic pass, append
+`--predictions ./data/output/serve/rf_practice-v5-phase-predictions-before-holdout-labeling.json`
+to the label
+command to show the estimated timestamps in the review window.
+
+Keep the camera fixed, use normal-speed capture, and frame the player's feet,
+full overhead reach, and landing area. New pose logs also retain absolute hip
+and shoulder image anchors for later landing-motion analysis; older logs remain
+compatible with the current body-relative measurements.
+
+This is an offline feasibility benchmark, not a production accuracy claim.
+The current labeled data remains small and covers right-handed serves only.
+Footage outside the listed complete serve intervals is treated as negative
+background during this benchmark.
+
 Useful options:
 
 ```bash
@@ -409,10 +625,12 @@ IDE that launches Python. If `mps` causes an unsupported-operation error, omit
 ## Architecture and next step
 
 `select_player()` exposes `PlayerPose.keypoints` and `PlayerPose.scores` on every
-frame. The next phase should normalize coordinates relative to hips/torso, buffer
-roughly 1–3 seconds of poses, track the same athlete over time, and classify the
-sequence (serve, forehand, backhand, ready position). Keep feedback as a separate
-layer driven by joint angles and phase timing so it can explain a classification.
+frame. The application normalizes coordinates relative to hips/torso, buffers a
+time-bounded pose window, and can log the normalized sequence. Serve detection
+and confidence-gated rear-view feedback also run in the live loop when
+`--rear-serve-feedback` is enabled. The next prototype step is a real court
+session that evaluates camera framing, latency, false proposals, and which
+measurements survive ordinary lighting and clothing.
 
 For robust court use, the immediate upgrades are persistent person tracking,
 optional side/rear camera calibration, and a recording mode that saves

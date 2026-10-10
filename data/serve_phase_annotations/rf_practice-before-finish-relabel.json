@@ -1,0 +1,306 @@
+{
+  "video": "serve/rf_practice.mp4",
+  "video_path": "data/input/serve/rf_practice.mp4",
+  "camera_view": "rear",
+  "time_unit": "seconds",
+  "schema_version": "serve_body_phases_v1",
+  "instructions": {
+    "labeled": "The phase is visible and time is the selected video timestamp.",
+    "unavailable": "The phase cannot be located reliably in this view.",
+    "pending": "The phase has not been reviewed yet."
+  },
+  "phase_definitions": {
+    "loading": {
+      "label": "Maximum visible loading",
+      "definition": "Deepest visible knee bend before the upward push."
+    },
+    "upward_drive": {
+      "label": "Upward drive",
+      "definition": "First clear sustained leg extension after loading."
+    },
+    "overhead_extension": {
+      "label": "Overhead extension",
+      "definition": "Most extended overhead hitting-arm posture; this is not ball contact."
+    },
+    "landing": {
+      "label": "Landing",
+      "definition": "First visible return to the court after the airborne portion of the serve."
+    },
+    "finish": {
+      "label": "Finish",
+      "definition": "First stable end posture after the immediate follow-through."
+    }
+  },
+  "serves": [
+    {
+      "serve_number": 1,
+      "start": 1.1,
+      "end": 2.84,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 1.935267
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 1.968633
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 2.3023
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 2.435767
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 2.836167
+        }
+      }
+    },
+    {
+      "serve_number": 2,
+      "start": 4.46,
+      "end": 6.19,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 5.238567
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 5.3053
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 5.6056
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 5.772433
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 6.19
+        }
+      }
+    },
+    {
+      "serve_number": 3,
+      "start": 7.7,
+      "end": 9.6,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 8.475133
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 8.541867
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 8.842167
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 9.042367
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 9.542867
+        }
+      }
+    },
+    {
+      "serve_number": 4,
+      "start": 12.58,
+      "end": 14.52,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 13.380033
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 13.446767
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 13.747067
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 13.947267
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 14.4144
+        }
+      }
+    },
+    {
+      "serve_number": 5,
+      "start": 17.55,
+      "end": 19.5,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 18.3183
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 18.351667
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 18.685333
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 18.885533
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 19.486133
+        }
+      }
+    },
+    {
+      "serve_number": 6,
+      "start": 24.1,
+      "end": 25.66,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 24.8248
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 24.891533
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 25.191833
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 25.4254
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 25.592233
+        }
+      }
+    },
+    {
+      "serve_number": 7,
+      "start": 30.36,
+      "end": 32.03,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 31.097733
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 31.164467
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 31.464767
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 31.664967
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 31.765067
+        }
+      }
+    },
+    {
+      "serve_number": 8,
+      "start": 34.9,
+      "end": 36.45,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 35.702333
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 35.769067
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 36.069367
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 36.302933
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 36.4364
+        }
+      }
+    },
+    {
+      "serve_number": 9,
+      "start": 44.84,
+      "end": 46.4,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 45.5455
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 45.612233
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 45.9459
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 46.179467
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 46.3463
+        }
+      }
+    },
+    {
+      "serve_number": 10,
+      "start": 51.1,
+      "end": 52.71,
+      "phases": {
+        "loading": {
+          "status": "labeled",
+          "time": 51.918533
+        },
+        "upward_drive": {
+          "status": "labeled",
+          "time": 52.018633
+        },
+        "overhead_extension": {
+          "status": "labeled",
+          "time": 52.318933
+        },
+        "landing": {
+          "status": "labeled",
+          "time": 52.5525
+        },
+        "finish": {
+          "status": "labeled",
+          "time": 52.6526
+        }
+      }
+    }
+  ]
+}

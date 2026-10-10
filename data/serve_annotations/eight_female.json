@@ -1,0 +1,18 @@
+{
+  "video": "serve/eight_female.mp4",
+  "player_handedness": "right",
+  "camera_view": "dominant_side",
+  "playback_speed": "normal",
+  "player_scope": "multiple",
+  "time_unit": "seconds",
+  "segments": [
+    {"start": 2.45, "end": 4.46, "label": "serve", "player_id": "Aryna Sabalenka", "contact_start": 3.80, "contact_end": 3.87},
+    {"start": 6.56, "end": 8.90, "label": "serve", "player_id": "Iga Swiatek", "contact_start": 8.45, "contact_end": 8.48},
+    {"start": 11.36, "end": 13.02, "label": "serve", "player_id": "Coco Gauff", "contact_start": 12.60, "contact_end": 12.70},
+    {"start": 14.56, "end": 16.43, "label": "serve", "player_id": "Amanda Anisimova", "contact_start": 15.90, "contact_end": 15.94},
+    {"start": 18.19, "end": 20.15, "label": "serve", "player_id": "Jessica Pegula", "contact_start": 19.60, "contact_end": 19.70},
+    {"start": 22.89, "end": 24.62, "label": "serve", "player_id": "Elena Rybakina", "contact_start": 24.18, "contact_end": 24.23},
+    {"start": 27.28, "end": 29.15, "label": "serve", "player_id": "Madison Keys", "contact_start": 28.72, "contact_end": 28.75},
+    {"start": 31.03, "end": 32.82, "label": "serve", "player_id": "Jasmine Paolini", "contact_start": 32.41, "contact_end": 32.45}
+  ]
+}

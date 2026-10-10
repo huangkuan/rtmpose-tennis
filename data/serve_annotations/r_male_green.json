@@ -1,0 +1,23 @@
+{
+  "video": "serve/r_male_green.mp4",
+  "player_handedness": "right",
+  "camera_view": "variable_rear",
+  "evaluation_role": "stress_test",
+  "exclusion_reason": "Camera shifts from rear-right to rear-left within the source video.",
+  "playback_speed": "normal",
+  "player_scope": "single",
+  "time_unit": "seconds",
+  "segments": [
+    {"start": 1.44, "end": 2.75, "label": "serve", "contact_start": 2.43, "contact_end": 2.48, "camera_view": "rear_right"},
+    {"start": 4.79, "end": 6.10, "label": "serve", "contact_start": 5.79, "contact_end": 5.81, "camera_view": "rear_right"},
+    {"start": 9.74, "end": 10.91, "label": "serve", "contact_start": 10.57, "contact_end": 10.61, "camera_view": "rear_left"},
+    {"start": 14.22, "end": 15.46, "label": "serve", "contact_start": 15.27, "contact_end": 15.31, "camera_view": "rear_left"},
+    {"start": 18.81, "end": 20.15, "label": "serve", "contact_start": 19.81, "contact_end": 19.85, "camera_view": "rear_right"},
+    {"start": 22.20, "end": 23.75, "label": "serve", "contact_start": 23.47, "contact_end": 23.53, "camera_view": "rear_right"},
+    {"start": 26.08, "end": 27.40, "label": "serve", "contact_start": 27.07, "contact_end": 27.12, "camera_view": "rear_right"},
+    {"start": 29.80, "end": 31.00, "label": "serve", "contact_start": 30.66, "contact_end": 30.71, "camera_view": "rear_right"},
+    {"start": 33.30, "end": 34.77, "label": "serve", "contact_start": 34.46, "contact_end": 34.50, "camera_view": "rear_right"},
+    {"start": 37.00, "end": 38.40, "label": "serve", "contact_start": 38.10, "contact_end": 38.14, "camera_view": "rear_right"},
+    {"start": 41.90, "end": 43.20, "label": "serve", "contact_start": 42.90, "contact_end": 42.94, "camera_view": "rear_right"}
+  ]
+}

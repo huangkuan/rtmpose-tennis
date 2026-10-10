@@ -1,0 +1,25 @@
+{
+  "video": "serve/rf_practice.mp4",
+  "player_id": "roger_federer",
+  "player_handedness": "right",
+  "camera_view": "rear",
+  "evaluation_role": "blind_test",
+  "evaluation_group": "fixed_rear_internet_source",
+  "playback_speed": "normal",
+  "time_unit": "seconds",
+  "timestamp_basis": "video_playback",
+  "source_url": "https://www.youtube.com/watch?v=kGWdoNobnCM",
+  "notes": "Ten serve intervals and contact ranges manually supplied by the user on 2026-09-17 after 11 automatic predictions were frozen. The 28.94-second automatic proposal is a visually confirmed casual backhand and therefore a non-serve false positive. Excluded from parameter selection.",
+  "segments": [
+    {"start": 1.10, "end": 2.84, "label": "serve", "contact_start": 2.30, "contact_end": 2.34},
+    {"start": 4.46, "end": 6.19, "label": "serve", "contact_start": 5.59, "contact_end": 5.63},
+    {"start": 7.70, "end": 9.60, "label": "serve", "contact_start": 8.83, "contact_end": 8.89},
+    {"start": 12.58, "end": 14.52, "label": "serve", "contact_start": 13.73, "contact_end": 13.77},
+    {"start": 17.55, "end": 19.50, "label": "serve", "contact_start": 18.68, "contact_end": 19.00},
+    {"start": 24.10, "end": 25.66, "label": "serve", "contact_start": 25.17, "contact_end": 25.22},
+    {"start": 30.36, "end": 32.03, "label": "serve", "contact_start": 31.47, "contact_end": 31.52},
+    {"start": 34.90, "end": 36.45, "label": "serve", "contact_start": 36.08, "contact_end": 36.12},
+    {"start": 44.84, "end": 46.40, "label": "serve", "contact_start": 45.94, "contact_end": 45.98},
+    {"start": 51.10, "end": 52.71, "label": "serve", "contact_start": 52.31, "contact_end": 52.34}
+  ]
+}

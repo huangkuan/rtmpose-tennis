@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import threading
 import time
 from collections import Counter, deque
@@ -246,6 +247,8 @@ class TemporalPoseFrame:
     normalized_keypoints: np.ndarray
     scores: np.ndarray
     features: PoseFeatures
+    hip_center_px: np.ndarray
+    shoulder_center_px: np.ndarray
 
 
 class PoseFeatureExtractor:
@@ -398,6 +401,8 @@ class PoseFeatureExtractor:
             normalized_keypoints=normalized.astype(np.float32),
             scores=scores,
             features=features,
+            hip_center_px=hip_center.astype(np.float32),
+            shoulder_center_px=shoulder_center.astype(np.float32),
         )
         self._previous = temporal_frame
         self._previous_velocity = velocity
@@ -441,22 +446,31 @@ class PoseFeatureLogger:
         self.count = 0
 
     def write(self, frame: TemporalPoseFrame) -> None:
-        features = {
-            name: getattr(frame.features, name)
-            for name in PoseFeatures.__dataclass_fields__
-        }
-        record = {
-            "sequence": frame.sequence,
-            "time_seconds": frame.captured_at - self._session_started,
-            "normalized_keypoints": frame.normalized_keypoints.tolist(),
-            "scores": frame.scores.tolist(),
-            "features": features,
-        }
+        record = temporal_pose_record(frame, self._session_started)
         self._file.write(json.dumps(record, separators=(",", ":")) + "\n")
         self.count += 1
 
     def close(self) -> None:
         self._file.close()
+
+
+def temporal_pose_record(
+    frame: TemporalPoseFrame,
+    session_started: float,
+) -> dict[str, Any]:
+    features = {
+        name: getattr(frame.features, name)
+        for name in PoseFeatures.__dataclass_fields__
+    }
+    return {
+        "sequence": frame.sequence,
+        "time_seconds": frame.captured_at - session_started,
+        "normalized_keypoints": frame.normalized_keypoints.tolist(),
+        "scores": frame.scores.tolist(),
+        "hip_center_px": frame.hip_center_px.tolist(),
+        "shoulder_center_px": frame.shoulder_center_px.tolist(),
+        "features": features,
+    }
 
 
 @dataclass
@@ -768,8 +782,10 @@ def select_player_bbox(
     result: dict[str, Any],
     frame_shape: tuple[int, ...],
     score_threshold: float,
+    preferred_bbox: tuple[int, int, int, int] | np.ndarray | None = None,
+    preferred_region: str = "auto",
 ) -> np.ndarray | None:
-    """Select the large, central COCO person box from a DetInferencer result."""
+    """Select a COCO person box, preserving the current athlete when possible."""
     predictions = result.get("predictions", [])
     if not predictions:
         return None
@@ -778,7 +794,23 @@ def select_player_bbox(
     scores = np.asarray(prediction.get("scores", []), dtype=np.float32).reshape(-1)
     labels = np.asarray(prediction.get("labels", []), dtype=np.int64).reshape(-1)
     height, width = frame_shape[:2]
-    frame_centre = np.asarray([width / 2, height / 2], dtype=np.float32)
+    target_x = {
+        "left": 0.25 * width,
+        "center": 0.50 * width,
+        "right": 0.75 * width,
+    }.get(preferred_region, 0.50 * width)
+    frame_centre = np.asarray([target_x, height / 2], dtype=np.float32)
+    preferred = (
+        np.asarray(preferred_bbox, dtype=np.float32)
+        if preferred_bbox is not None
+        else None
+    )
+    if preferred is not None:
+        preferred_centre = np.asarray(
+            [(preferred[0] + preferred[2]) / 2, (preferred[1] + preferred[3]) / 2]
+        )
+        preferred_width = max(float(preferred[2] - preferred[0]), 1.0)
+        preferred_height = max(float(preferred[3] - preferred[1]), 1.0)
     best: tuple[float, np.ndarray] | None = None
     for box, score, label in zip(boxes, scores, labels):
         if label != 0 or score < score_threshold:  # COCO class 0 is person
@@ -787,6 +819,24 @@ def select_player_bbox(
         box_centre = np.asarray([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
         distance_penalty = 1.0 + np.linalg.norm(box_centre - frame_centre) / max(width, height)
         rank = area * float(score) / distance_penalty
+        if preferred is None and preferred_region in {"left", "center", "right"}:
+            horizontal_offset = abs(float(box_centre[0]) - target_x) / max(
+                0.25 * width, 1.0
+            )
+            region_weight = 0.03 + 0.97 * math.exp(-2.0 * horizontal_offset ** 2)
+            rank *= region_weight
+        if preferred is not None:
+            # A periodic detector refresh must not jump from the tracked athlete
+            # to a nearby coach merely because the coach has the larger box.
+            # Normalize horizontal and vertical displacement independently so a
+            # tall portrait crop still strongly penalizes a side-to-side switch.
+            offset = box_centre - preferred_centre
+            normalized_offset = math.hypot(
+                float(offset[0]) / preferred_width,
+                float(offset[1]) / preferred_height,
+            )
+            continuity = 0.03 + 0.97 * math.exp(-3.0 * normalized_offset ** 2)
+            rank *= continuity
         if best is None or rank > best[0]:
             best = (rank, box)
     return best[1].copy() if best is not None else None
@@ -1142,6 +1192,12 @@ def parse_args() -> argparse.Namespace:
         help="Pose-guided crop response from 0 (fixed) to 1 (immediate; default: 0.35)",
     )
     parser.add_argument(
+        "--player-region",
+        choices=("auto", "left", "center", "right"),
+        default="auto",
+        help="Initial player region when multiple people are visible (default: auto/center)",
+    )
+    parser.add_argument(
         "--tracking-min-keypoints",
         type=int,
         default=8,
@@ -1172,6 +1228,11 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         metavar="PATH",
         help="Optionally write normalized poses and temporal features as JSONL",
+    )
+    parser.add_argument(
+        "--rear-serve-feedback",
+        action="store_true",
+        help="Print and display confidence-gated feedback after each rear-view serve",
     )
     parser.add_argument(
         "--preview-scale",
@@ -1237,6 +1298,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--status-interval must be greater than 0")
     if args.pose_buffer_seconds <= 0:
         parser.error("--pose-buffer-seconds must be greater than 0")
+    if args.rear_serve_feedback and args.handedness != "right":
+        parser.error("--rear-serve-feedback currently requires --handedness right")
     return args
 
 
@@ -1367,6 +1430,18 @@ def main() -> None:
     else:
         frame_source = frames(args.camera, args.video, args.width, args.height)
     session_started = time.perf_counter()
+    if args.rear_serve_feedback:
+        from .serve_feedback import LiveRearServeCoach
+
+        live_serve_coach: LiveRearServeCoach | None = LiveRearServeCoach()
+        print(
+            "Rear-view serve feedback enabled: right-handed body-only prototype.",
+            flush=True,
+        )
+    else:
+        live_serve_coach = None
+    latest_feedback_lines: list[str] = []
+    feedback_visible_until = float("-inf")
     pose_feature_logger = (
         PoseFeatureLogger(args.pose_log, session_started)
         if args.pose_log is not None
@@ -1403,6 +1478,8 @@ def main() -> None:
                         completed_detection.prediction,
                         completed_detection.request.frame_shape,
                         args.detector_score_threshold,
+                        preferred_bbox=player_crop,
+                        preferred_region=args.player_region,
                     )
                     detected_crop = (
                         crop_around_bbox(
@@ -1481,6 +1558,8 @@ def main() -> None:
                                 detection_result,
                                 frame.shape,
                                 args.detector_score_threshold,
+                                preferred_bbox=player_crop,
+                                preferred_region=args.player_region,
                             )
                             detected_crop = (
                                 crop_around_bbox(player_bbox, frame.shape, args.crop_margin)
@@ -1575,6 +1654,16 @@ def main() -> None:
                     log_started = time.perf_counter()
                     pose_feature_logger.write(temporal_pose)
                     pose_log_timings.append(time.perf_counter() - log_started)
+                if temporal_pose is not None and live_serve_coach is not None:
+                    from .serve_feedback import live_feedback_lines
+
+                    feedback = live_serve_coach.observe(
+                        temporal_pose_record(temporal_pose, session_started)
+                    )
+                    for assessment in feedback:
+                        latest_feedback_lines = live_feedback_lines(assessment)
+                        feedback_visible_until = time.perf_counter() + 6.0
+                        print(" | ".join(latest_feedback_lines), flush=True)
                 inference_timings.append(time.perf_counter() - inference_started)
                 if player is not None:
                     pose_output_frames += 1
@@ -1702,6 +1791,20 @@ def main() -> None:
                 canvas, latency_metrics, (text_x, latency_y), cv2.FONT_HERSHEY_SIMPLEX,
                 detail_font, (40, 240, 40), text_thickness, cv2.LINE_AA,
             )
+            if latest_feedback_lines and time.perf_counter() <= feedback_visible_until:
+                feedback_y = latency_y + max(22, round(32 * args.preview_scale))
+                for line in latest_feedback_lines:
+                    cv2.putText(
+                        canvas,
+                        line,
+                        (text_x, feedback_y),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        detail_font,
+                        (0, 220, 255),
+                        text_thickness,
+                        cv2.LINE_AA,
+                    )
+                    feedback_y += max(18, round(26 * args.preview_scale))
             # `player.keypoints` and `player.scores` are the stable hand-off to the
             # future temporal gesture classifier and feedback engine.
             cv2.imshow("RTMPose Tennis", canvas)

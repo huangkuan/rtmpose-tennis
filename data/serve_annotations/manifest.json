@@ -1,0 +1,122 @@
+{
+  "time_unit": "seconds",
+  "boundary_definition": {
+    "serve_start": "First deliberate upward movement initiating the toss and serve action; exclude ball bouncing and waiting.",
+    "serve_end": "Completion of the immediate follow-through and landing, before returning to neutral or beginning another action."
+  },
+  "videos": [
+    {
+      "video": "serve/rf_0_25.mp4",
+      "player_id": "roger_federer",
+      "player_handedness": "right",
+      "camera_view": "rear",
+      "evaluation_role": "blind_test",
+      "playback_speed": "normal",
+      "duration_seconds": 24.98,
+      "source_fps": 29.97002997002997,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "timestamp_basis": "video_playback"
+    },
+    {
+      "video": "serve/roger_federer_slowmo_720p.mp4",
+      "player_handedness": "right",
+      "camera_view": "rear",
+      "evaluation_role": "pending_labels",
+      "playback_speed": "slow_motion",
+      "slowdown_factor": null,
+      "player_scope": "single",
+      "duration_seconds": 11.006259,
+      "source_fps": 30.0,
+      "resolution": [
+        720,
+        720
+      ],
+      "timestamp_basis": "video_playback"
+    },
+    {
+      "video": "serve/eight_female.mp4",
+      "player_handedness": "right",
+      "camera_view": "dominant_side",
+      "playback_speed": "normal",
+      "player_scope": "multiple",
+      "duration_seconds": 33.343855,
+      "source_fps": 30.0,
+      "resolution": [
+        720,
+        1280
+      ]
+    },
+    {
+      "video": "serve/r_m_black.mp4",
+      "player_handedness": "right",
+      "camera_view": "rear_three_quarter_dominant_side",
+      "playback_speed": "normal",
+      "player_scope": "single",
+      "duration_seconds": 23.066667,
+      "source_fps": 30.0,
+      "resolution": [
+        720,
+        1280
+      ]
+    },
+    {
+      "video": "serve/r_male_green.mp4",
+      "player_handedness": "right",
+      "camera_view": "variable_rear",
+      "evaluation_role": "stress_test",
+      "exclusion_reason": "Camera shifts from rear-right to rear-left within the source video.",
+      "playback_speed": "normal",
+      "player_scope": "single",
+      "duration_seconds": 44.9,
+      "source_fps": 30.0,
+      "resolution": [
+        720,
+        1280
+      ]
+    },
+    {
+      "video": "serve/r_m.mp4",
+      "player_handedness": "right",
+      "camera_view": "straight_rear",
+      "evaluation_role": "v2_development",
+      "playback_speed": "normal",
+      "player_scope": "single",
+      "duration_seconds": 9.5,
+      "source_fps": 30.0,
+      "resolution": [
+        1080,
+        1920
+      ]
+    },
+    {
+      "video": "serve/woman_r.mp4",
+      "player_handedness": "right",
+      "camera_view": "variable_rear_to_rear_left",
+      "evaluation_role": "blind_test",
+      "playback_speed": "normal",
+      "time_unit": "seconds",
+      "timestamp_basis": "video_playback",
+      "evaluation_group": "variable_camera_stress_test"
+    },
+    {
+      "video": "serve/rf_practice.mp4",
+      "player_id": "roger_federer",
+      "player_handedness": "right",
+      "camera_view": "rear",
+      "evaluation_role": "blind_test",
+      "evaluation_group": "fixed_rear_internet_source",
+      "playback_speed": "normal",
+      "duration_seconds": 61.788299,
+      "source_fps": 29.97002997002997,
+      "resolution": [
+        1280,
+        720
+      ],
+      "timestamp_basis": "video_playback",
+      "source_url": "https://www.youtube.com/watch?v=kGWdoNobnCM"
+    }
+  ]
+}
