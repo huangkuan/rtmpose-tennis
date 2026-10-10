@@ -1367,6 +1367,29 @@ serve quality. Streaming replay preserves all 16 and 12 reviewed serve events,
 with feedback emitted about 3.0–3.3 seconds after the overhead peak. Reports:
 `data/output/live/court-test-0-feedback.json` and
 `data/output/live/court-test-2-feedback.json`.
+
+### 43. Coaching plausibility gate
+
+The first field-report audit found that the personal-baseline layer could accept
+geometrically impossible pose measurements. Several apparent low-wrist cues used
+heights between -2 and -8 shoulder widths, and one balance cue used a hip-to-foot
+offset above six shoulder widths. These values came from wrist or ankle tracking
+failures and must not be presented as technique observations.
+
+`personal_baseline_v2` applies conservative per-measurement plausibility ranges
+in addition to joint confidence and temporal coverage. The overhead phase now
+requires the hitting wrist to resolve between 0.20 and 3.00 shoulder widths above
+the shoulder midpoint. Lateral landing and finish measurements are withheld when
+their normalized geometry is implausible. Live feedback explicitly reports when
+it is still learning the player's baseline and when no large change appears in
+the reliable comparable measurements.
+
+Streaming replay retains the same 16 and 12 serve detections and exact overhead
+peak times. All impossible wrist-height and balance cues disappear. The first
+session emits no live coaching cue; the second emits one conditional,
+session-relative arm-extension cue. Silence is intentional when there are not
+five reliable comparable reference measurements or no defensible change is
+present.
 # Development history
 
 This file is a chronological research log. Some early commands refer to the

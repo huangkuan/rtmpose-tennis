@@ -329,7 +329,7 @@ summary with availability, median, range, and median absolute deviation. No
 good/bad thresholds or coaching claims are applied yet. Development report:
 `data/output/serve/rf_practice-v7-phase-measurements-development.json`.
 
-`personal_baseline_v1` adds the first conservative coaching layer. During a
+`personal_baseline_v2` adds the first conservative coaching layer. During a
 live session it waits for five earlier serves with the same reliable measurement
 before comparing the next serve. Offline reports use a leave-one-out session
 baseline. A measurement must have at least 55% confidence and exceed both a
@@ -341,6 +341,11 @@ injury-prone. On the ten casual `rf_practice` serves, the conservative replay
 speaks only on serves 3 and 4, where visible leg compression is substantially
 lower than the other measurable serves. Development report:
 `data/output/serve/rf_practice-v8-personal-baseline-coaching-development.json`.
+
+Version two rejects measurements outside conservative 2D plausibility ranges
+before they reach the coaching rules. The live overlay explicitly says when it
+is still learning a personal baseline and when no large change appears in the
+reliable comparable measurements.
 
 The original estimator was replayed on 33 automatically detected serves across
 five existing sources, with all available landmarks in the intended order. Five

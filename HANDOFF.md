@@ -34,7 +34,7 @@ The active runtime consists of:
   Upward drive combines projected knee extension with confidence-gated visible
   hip rise; hip rise is a 2D observation and not jump height.
 - `phase_measurements_v2` supplies descriptive phase-bound measurements.
-- `personal_baseline_v1` compares a reliable serve with the same player's recent
+- `personal_baseline_v2` compares a reliable serve with the same player's recent
   reliable serves and emits at most one conservative, conditional cue.
 
 Canonical field reports are generated from:

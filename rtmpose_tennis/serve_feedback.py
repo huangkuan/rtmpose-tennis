@@ -827,6 +827,9 @@ def analyze_serve_records(
         & np.all(
             np.isfinite(phase_keypoints[:, phase_arm_joints]), axis=(1, 2)
         )
+        & np.isfinite(dominant_wrist_height)
+        & (dominant_wrist_height >= 0.20)
+        & (dominant_wrist_height <= 3.00)
         & overhead_window
     )
     overhead_extension_time: float | None = None
@@ -872,11 +875,12 @@ def analyze_serve_records(
             )
         )
     else:
+        overhead_extension_time = None
         phases.append(
             _phase_unavailable(
                 "overhead_extension",
                 "Overhead extension",
-                "The hitting shoulder or wrist was not stable around the overhead action.",
+                "The hitting shoulder or wrist did not resolve a plausible overhead position.",
             )
         )
 
@@ -1102,11 +1106,19 @@ def analyze_serve_records(
         joints: Sequence[int],
         detail: str,
         coordinate_limit: float | None = 6.0,
+        minimum_value: float | None = None,
+        maximum_value: float | None = None,
     ) -> None:
         confidence = frame_confidence(
             phase_key, index, joints, coordinate_limit=coordinate_limit
         )
-        if value is None or not np.isfinite(value) or confidence < confidence_threshold:
+        plausible_value = (
+            value is not None
+            and np.isfinite(value)
+            and (minimum_value is None or value >= minimum_value)
+            and (maximum_value is None or value <= maximum_value)
+        )
+        if not plausible_value or confidence < confidence_threshold:
             phase_measurements[phase_key].append(
                 _measurement_unavailable(
                     phase_key,
@@ -1290,6 +1302,8 @@ def analyze_serve_records(
         (LEFT_SHOULDER, RIGHT_SHOULDER, RIGHT_WRIST),
         "Vertical wrist height above the shoulder midpoint, normalized by the stable pre-overhead body scale.",
         None,
+        minimum_value=0.20,
+        maximum_value=3.00,
     )
     add_frame_measurement(
         "overhead_extension",
@@ -1334,6 +1348,7 @@ def analyze_serve_records(
         landing_frame,
         (LEFT_ANKLE, RIGHT_ANKLE),
         "Rear-view lateral distance between the hip origin and visible-foot midpoint; it does not measure forward landing distance.",
+        maximum_value=2.50,
     )
     add_frame_measurement(
         "landing",
@@ -1367,6 +1382,7 @@ def analyze_serve_records(
         finish_frame,
         (RIGHT_WRIST,),
         "Absolute lateral distance between the hitting wrist and hip origin in the normalized rear view.",
+        maximum_value=3.00,
     )
     add_frame_measurement(
         "finish",
@@ -1379,6 +1395,7 @@ def analyze_serve_records(
         finish_frame,
         (LEFT_ANKLE, RIGHT_ANKLE),
         "Rear-view lateral distance between the hip origin and visible-foot midpoint at follow-through completion.",
+        maximum_value=2.50,
     )
 
     has_absolute_motion = all(value is not None for value in absolute_hips)
@@ -1501,6 +1518,12 @@ def live_feedback_lines(assessment: dict[str, Any]) -> list[str]:
     coaching_cues = assessment.get("coaching_feedback", {}).get("cues", [])
     if coaching_cues:
         lines.append(coaching_cues[0]["short_message"])
+    else:
+        coaching_status = assessment.get("coaching_feedback", {}).get("status")
+        if coaching_status == "within_recent_measurable_pattern":
+            lines.append("No large change in reliable measurements")
+        elif coaching_status == "building_personal_baseline":
+            lines.append("Learning personal baseline from reliable serves")
     preferred = (
         "visible_leg_compression",
         "loading_to_overhead_time",
@@ -1513,6 +1536,8 @@ def live_feedback_lines(assessment: dict[str, Any]) -> list[str]:
         if item.get("available")
     }
     for key in preferred:
+        if len(lines) >= 4:
+            break
         item = by_key.get(key)
         if item is None:
             continue
@@ -1523,8 +1548,6 @@ def live_feedback_lines(assessment: dict[str, Any]) -> list[str]:
         else:
             value = f"{item['value']:.2f} {item['unit']}"
         lines.append(f"{item['label']}: {value}")
-        if len(lines) >= 4:
-            break
     if len(lines) == 1:
         lines.append("Measurements withheld: improve full-body visibility")
     return lines
@@ -1699,6 +1722,28 @@ COACHING_ACTIONABLE_DIRECTIONS = {
     "landing_to_finish_time": {"higher"},
     "hip_offset_from_feet_at_finish": {"higher"},
 }
+COACHING_PLAUSIBLE_RANGES = {
+    "visible_leg_compression_at_loading": (0.0, 60.0),
+    "projected_knee_angle_at_loading": (70.0, 180.0),
+    "loading_to_drive_time": (0.03, 1.00),
+    "projected_knee_extension_rate": (0.0, 500.0),
+    "hitting_elbow_angle_at_overhead": (110.0, 180.0),
+    "wrist_height_above_shoulders": (0.20, 3.00),
+    "shoulder_hip_tilt_at_overhead": (0.0, 60.0),
+    "overhead_to_landing_time": (0.08, 2.00),
+    "hip_offset_from_feet_at_landing": (0.0, 2.50),
+    "projected_knee_angle_at_landing": (70.0, 180.0),
+    "landing_to_finish_time": (0.0, 0.80),
+    "hip_offset_from_feet_at_finish": (0.0, 2.50),
+}
+
+
+def _coaching_measurement_is_plausible(item: dict[str, Any]) -> bool:
+    bounds = COACHING_PLAUSIBLE_RANGES.get(str(item.get("key")))
+    if bounds is None:
+        return True
+    value = float(item["value"])
+    return bounds[0] <= value <= bounds[1]
 
 
 def _available_measurements(
@@ -1711,6 +1756,7 @@ def _available_measurements(
         if item.get("available")
         and item.get("value") is not None
         and float(item.get("confidence", 0.0)) >= COACHING_MIN_MEASUREMENT_CONFIDENCE
+        and _coaching_measurement_is_plausible(item)
     }
 
 
@@ -2005,12 +2051,16 @@ def analyze_pose_log(
             ),
         },
         "coaching_layer": {
-            "version": "personal_baseline_v1",
+            "version": "personal_baseline_v2",
             "maximum_cues_per_serve": 1,
             "minimum_reference_samples_per_measurement": (
                 PERSONAL_BASELINE_MIN_SAMPLES
             ),
             "minimum_measurement_confidence": COACHING_MIN_MEASUREMENT_CONFIDENCE,
+            "plausible_measurement_ranges": {
+                key: {"minimum": bounds[0], "maximum": bounds[1]}
+                for key, bounds in COACHING_PLAUSIBLE_RANGES.items()
+            },
             "scope": (
                 "same-player consistency observations with robust session-relative "
                 "thresholds; no universal ideal ranges"

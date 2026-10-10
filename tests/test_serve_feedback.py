@@ -6,6 +6,7 @@ import numpy as np
 
 from rtmpose_tennis.serve_feedback import (
     analyze_serve_records,
+    live_feedback_lines,
     personal_baseline_feedback,
 )
 
@@ -87,6 +88,37 @@ class ServeFeedbackTests(unittest.TestCase):
         self.assertEqual(feedback["status"], "building_personal_baseline")
         self.assertEqual(feedback["cues"], [])
 
+    def test_live_lines_explain_baseline_status_without_a_cue(self) -> None:
+        assessment = {
+            "serve_number": 4,
+            "phases": [],
+            "observations": [],
+            "coaching_feedback": {
+                "status": "building_personal_baseline",
+                "cues": [],
+            },
+        }
+
+        lines = live_feedback_lines(assessment)
+
+        self.assertIn("Learning personal baseline", lines[1])
+
+    def test_live_lines_report_stable_pattern_without_calling_it_good(self) -> None:
+        assessment = {
+            "serve_number": 7,
+            "phases": [],
+            "observations": [],
+            "coaching_feedback": {
+                "status": "within_recent_measurable_pattern",
+                "cues": [],
+            },
+        }
+
+        lines = live_feedback_lines(assessment)
+
+        self.assertIn("No large change", lines[1])
+        self.assertNotIn("good", " ".join(lines).lower())
+
     def test_personal_baseline_ignores_non_actionable_direction(self) -> None:
         options = {
             "key": "hitting_elbow_angle_at_overhead",
@@ -101,6 +133,23 @@ class ServeFeedbackTests(unittest.TestCase):
         feedback = personal_baseline_feedback(current, references)
 
         self.assertEqual(feedback["status"], "within_recent_measurable_pattern")
+        self.assertEqual(feedback["cues"], [])
+
+    def test_personal_baseline_rejects_implausible_geometry(self) -> None:
+        options = {
+            "key": "wrist_height_above_shoulders",
+            "phase": "overhead_extension",
+            "unit": "shoulder_widths",
+        }
+        current = self._measurement_assessment(-4.0, **options)
+        references = [
+            self._measurement_assessment(value, **options)
+            for value in (1.4, 1.5, 1.6, 1.5, 1.4)
+        ]
+
+        feedback = personal_baseline_feedback(current, references)
+
+        self.assertEqual(feedback["status"], "building_personal_baseline")
         self.assertEqual(feedback["cues"], [])
 
     def test_analyzes_reliable_pose_sequence(self) -> None:
@@ -328,6 +377,33 @@ class ServeFeedbackTests(unittest.TestCase):
 
         self.assertTrue(phases["overhead_extension"]["available"])
         self.assertAlmostEqual(phases["overhead_extension"]["time"], 1.35)
+
+    def test_withholds_overhead_when_wrist_never_reaches_above_shoulders(self) -> None:
+        records = []
+        for timestamp in np.linspace(0.0, 2.0, 41):
+            pose = _pose(155.0, 160.0)
+            pose[10, 1] = 0.0
+            records.append(
+                {
+                    "time_seconds": float(timestamp),
+                    "normalized_keypoints": pose.tolist(),
+                    "scores": np.full(17, 0.95).tolist(),
+                    "features": {"shoulder_hip_angle_rad": 0.1},
+                }
+            )
+
+        result = analyze_serve_records(records, 0.0, 2.0, 1.35)
+        phases = {item["key"]: item for item in result["phases"]}
+        overhead_measurements = {
+            item["key"]: item
+            for item in result["phase_measurements"]["overhead_extension"]
+        }
+
+        self.assertFalse(phases["overhead_extension"]["available"])
+        self.assertFalse(phases["landing"]["available"])
+        self.assertFalse(
+            overhead_measurements["wrist_height_above_shoulders"]["available"]
+        )
 
     def test_finish_uses_hitting_wrist_low_point_after_landing(self) -> None:
         records = []
