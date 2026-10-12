@@ -7,6 +7,7 @@ import threading
 import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -37,6 +38,8 @@ LEFT_SHOULDER, RIGHT_SHOULDER = 5, 6
 LEFT_ELBOW, RIGHT_ELBOW = 7, 8
 LEFT_WRIST, RIGHT_WRIST = 9, 10
 LEFT_HIP, RIGHT_HIP = 11, 12
+LEFT_KNEE, RIGHT_KNEE = 13, 14
+LEFT_ANKLE, RIGHT_ANKLE = 15, 16
 BILATERAL_KEYPOINT_PAIRS = (
     (1, 2), (3, 4), (5, 6), (7, 8), (9, 10),
     (11, 12), (13, 14), (15, 16),
@@ -64,6 +67,27 @@ class CaptureStats:
     count: int
     first_captured_at: float | None
     latest_captured_at: float | None
+
+
+@dataclass(frozen=True)
+class RecordingStats:
+    path: Path | None
+    timestamp_path: Path | None
+    frames: int
+    fps: float
+    width: int
+    height: int
+    first_time_seconds: float | None
+    last_time_seconds: float | None
+
+
+@dataclass(frozen=True)
+class SetupCheck:
+    ready: bool
+    lines: tuple[str, ...]
+    mean_required_score: float
+    player_height_fraction: float
+    overhead_reach_seen: bool
 
 
 @dataclass(frozen=True)
@@ -527,6 +551,7 @@ class LatestFrameCapture:
         width: int,
         height: int,
         realtime_video: bool = False,
+        record_path: Path | None = None,
     ) -> None:
         self._capture = cv2.VideoCapture(source)
         if not realtime_video:
@@ -540,6 +565,18 @@ class LatestFrameCapture:
             self._capture.release()
             raise RuntimeError("Video does not report a valid FPS for real-time playback")
         self._condition = threading.Condition()
+        self._record_path = record_path
+        self._record_epoch: float | None = None
+        self._record_writer: cv2.VideoWriter | None = None
+        self._record_timestamps: Any | None = None
+        self._record_frames = 0
+        self._record_fps = float(self._capture.get(cv2.CAP_PROP_FPS))
+        if not math.isfinite(self._record_fps) or self._record_fps < 1.0:
+            self._record_fps = 30.0
+        self._record_width = 0
+        self._record_height = 0
+        self._record_first_time: float | None = None
+        self._record_last_time: float | None = None
         self._latest: FramePacket | None = None
         self._sequence = -1
         self._first_captured_at: float | None = None
@@ -567,6 +604,67 @@ class LatestFrameCapture:
                 first_captured_at=self._first_captured_at,
                 latest_captured_at=self._latest_captured_at,
             )
+
+    @property
+    def recording_stats(self) -> RecordingStats:
+        with self._condition:
+            timestamp_path = (
+                self._record_path.with_name(f"{self._record_path.stem}-frames.jsonl")
+                if self._record_path is not None
+                else None
+            )
+            return RecordingStats(
+                path=self._record_path,
+                timestamp_path=timestamp_path,
+                frames=self._record_frames,
+                fps=self._record_fps,
+                width=self._record_width,
+                height=self._record_height,
+                first_time_seconds=self._record_first_time,
+                last_time_seconds=self._record_last_time,
+            )
+
+    def start_recording(self, session_started: float) -> None:
+        if self._record_path is None:
+            return
+        self._record_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._condition:
+            self._record_epoch = session_started
+
+    def _record(self, frame: np.ndarray, sequence: int, captured_at: float) -> None:
+        with self._condition:
+            epoch = self._record_epoch
+            path = self._record_path
+        if epoch is None or path is None:
+            return
+        if self._record_writer is None:
+            height, width = frame.shape[:2]
+            writer = cv2.VideoWriter(
+                str(path),
+                cv2.VideoWriter_fourcc(*"mp4v"),
+                self._record_fps,
+                (width, height),
+            )
+            if not writer.isOpened():
+                raise RuntimeError(f"Could not create camera recording: {path}")
+            timestamp_path = path.with_name(f"{path.stem}-frames.jsonl")
+            self._record_timestamps = timestamp_path.open("w", encoding="utf-8")
+            self._record_writer = writer
+            self._record_width = width
+            self._record_height = height
+        self._record_writer.write(frame)
+        time_seconds = captured_at - epoch
+        assert self._record_timestamps is not None
+        self._record_timestamps.write(json.dumps({
+            "video_frame": self._record_frames,
+            "capture_sequence": sequence,
+            "time_seconds": time_seconds,
+        }, separators=(",", ":")) + "\n")
+        with self._condition:
+            self._record_frames += 1
+            if self._record_first_time is None:
+                self._record_first_time = time_seconds
+            self._record_last_time = time_seconds
 
     def _capture_loop(self) -> None:
         timeline_started = time.perf_counter()
@@ -600,6 +698,7 @@ class LatestFrameCapture:
                     captured_at = time.perf_counter()
                 else:
                     captured_at = decoded_at
+                self._record(frame, next_sequence, captured_at)
                 with self._condition:
                     self._sequence = next_sequence
                     if self._first_captured_at is None:
@@ -613,7 +712,16 @@ class LatestFrameCapture:
                     )
                     self._condition.notify_all()
                 next_sequence += 1
+        except BaseException as exc:
+            with self._condition:
+                self._error = RuntimeError("Camera capture or recording failed")
+                self._error.__cause__ = exc
+                self._condition.notify_all()
         finally:
+            if self._record_writer is not None:
+                self._record_writer.release()
+            if self._record_timestamps is not None:
+                self._record_timestamps.close()
             self._capture.release()
 
     def __iter__(self) -> Iterator[FramePacket]:
@@ -842,6 +950,20 @@ def select_player_bbox(
     return best[1].copy() if best is not None else None
 
 
+def detected_person_count(result: dict[str, Any], score_threshold: float) -> int:
+    """Count detector person candidates above the configured confidence gate."""
+    predictions = result.get("predictions", [])
+    if not predictions:
+        return 0
+    prediction = predictions[0]
+    scores = np.asarray(prediction.get("scores", []), dtype=np.float32).reshape(-1)
+    labels = np.asarray(prediction.get("labels", []), dtype=np.int64).reshape(-1)
+    return sum(
+        1 for score, label in zip(scores, labels)
+        if label == 0 and score >= score_threshold
+    )
+
+
 def draw_player(
     frame: np.ndarray,
     player: PlayerPose | None,
@@ -883,6 +1005,128 @@ def scale_player_pose(player: PlayerPose | None, scale: float) -> PlayerPose | N
         scores=player.scores.copy(),
         bbox=player.bbox * scale if player.bbox is not None else None,
     )
+
+
+class SetupGate:
+    """Require a short run of usable poses before a field session starts."""
+
+    REQUIRED = (
+        LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP,
+        LEFT_KNEE, RIGHT_KNEE, LEFT_ANKLE, RIGHT_ANKLE,
+    )
+
+    def __init__(self, stable_seconds: float = 1.0) -> None:
+        self.stable_seconds = stable_seconds
+        self.overhead_reach_seen = False
+        self._good_since: float | None = None
+
+    def observe(
+        self,
+        player: PlayerPose | None,
+        frame_shape: tuple[int, ...],
+        score_threshold: float,
+        captured_at: float,
+        dominant_hand: str,
+        person_count: int | None,
+    ) -> SetupCheck:
+        height, width = frame_shape[:2]
+        if player is None or len(player.keypoints) < len(COCO_KEYPOINT_NAMES):
+            self._good_since = None
+            return SetupCheck(
+                False,
+                ("Stand at the serving position: player not reliably tracked",),
+                0.0,
+                0.0,
+                self.overhead_reach_seen,
+            )
+
+        required_scores = player.scores[list(self.REQUIRED)]
+        mean_score = float(np.mean(required_scores))
+        required_visible = bool(np.all(required_scores >= score_threshold))
+        ankles = player.keypoints[[LEFT_ANKLE, RIGHT_ANKLE]]
+        feet_visible = required_visible and bool(
+            np.all(ankles[:, 0] > 0.03 * width)
+            and np.all(ankles[:, 0] < 0.97 * width)
+            and np.all(ankles[:, 1] > 0.25 * height)
+            and np.all(ankles[:, 1] < 0.97 * height)
+        )
+
+        confident = player.scores >= score_threshold
+        visible_points = player.keypoints[confident]
+        if len(visible_points):
+            extent = visible_points.max(axis=0) - visible_points.min(axis=0)
+            player_height_fraction = float(extent[1] / max(height, 1))
+            horizontal_room = bool(
+                visible_points[:, 0].min() > 0.04 * width
+                and visible_points[:, 0].max() < 0.96 * width
+            )
+        else:
+            player_height_fraction = 0.0
+            horizontal_room = False
+        useful_size = 0.30 <= player_height_fraction <= 0.82
+
+        wrist_index = LEFT_WRIST if dominant_hand == "left" else RIGHT_WRIST
+        if (
+            player.scores[wrist_index] >= score_threshold
+            and required_visible
+        ):
+            shoulder_y = float(np.mean(player.keypoints[[LEFT_SHOULDER, RIGHT_SHOULDER], 1]))
+            shoulder_width = float(np.linalg.norm(
+                player.keypoints[LEFT_SHOULDER] - player.keypoints[RIGHT_SHOULDER]
+            ))
+            wrist = player.keypoints[wrist_index]
+            if (
+                shoulder_width >= 5.0
+                and wrist[1] <= shoulder_y - 0.65 * shoulder_width
+                and wrist[1] > 0.03 * height
+            ):
+                self.overhead_reach_seen = True
+
+        geometry_good = (
+            required_visible
+            and mean_score >= max(0.50, score_threshold)
+            and feet_visible
+            and horizontal_room
+            and useful_size
+        )
+        if geometry_good:
+            if self._good_since is None:
+                self._good_since = captured_at
+        else:
+            self._good_since = None
+        stable = bool(
+            self._good_since is not None
+            and captured_at - self._good_since >= self.stable_seconds
+        )
+        ready = geometry_good and stable and self.overhead_reach_seen
+
+        lines = [
+            ("[OK] feet and leg joints visible" if feet_visible else "[FIX] show both feet and legs"),
+            (
+                f"[OK] player size {player_height_fraction:.0%} of frame"
+                if useful_size
+                else f"[FIX] player size {player_height_fraction:.0%}; target 30-82%"
+            ),
+            ("[OK] landing room in frame" if horizontal_room else "[FIX] add room beside the player"),
+            (
+                "[OK] overhead reach observed"
+                if self.overhead_reach_seen
+                else "[DO] raise the hitting wrist overhead once"
+            ),
+        ]
+        if person_count is not None and person_count > 1:
+            lines.append(f"[CHECK] {person_count} people visible; keep the box on the server")
+        if ready:
+            lines.append("READY - press Space to start recording")
+        elif geometry_good and self.overhead_reach_seen and not stable:
+            lines.append("Hold position briefly while tracking stabilizes")
+        return SetupCheck(
+            ready,
+            tuple(lines),
+            mean_score,
+            player_height_fraction,
+            self.overhead_reach_seen,
+        )
 
 
 def crop_around_player(
@@ -1230,6 +1474,27 @@ def parse_args() -> argparse.Namespace:
         help="Optionally write normalized poses and temporal features as JSONL",
     )
     parser.add_argument(
+        "--record-video",
+        type=Path,
+        metavar="PATH",
+        help="Save every raw async-camera frame to an MP4 with timestamp sidecar",
+    )
+    parser.add_argument(
+        "--session-metadata",
+        type=Path,
+        metavar="PATH",
+        help="Save camera setup, output paths, and capture statistics as JSON",
+    )
+    parser.add_argument(
+        "--setup-check",
+        action="store_true",
+        help="Check player framing and wait for Space before starting the session",
+    )
+    parser.add_argument("--camera-view", default="unknown")
+    parser.add_argument("--camera-height-m", type=float, default=None)
+    parser.add_argument("--camera-distance-m", type=float, default=None)
+    parser.add_argument("--player-id", default=None)
+    parser.add_argument(
         "--rear-serve-feedback",
         action="store_true",
         help="Print and display confidence-gated feedback after each rear-view serve",
@@ -1298,6 +1563,14 @@ def parse_args() -> argparse.Namespace:
         parser.error("--status-interval must be greater than 0")
     if args.pose_buffer_seconds <= 0:
         parser.error("--pose-buffer-seconds must be greater than 0")
+    if args.record_video is not None and (not args.async_camera or args.video is not None):
+        parser.error("--record-video currently requires --async-camera with a live camera")
+    if args.setup_check and args.headless:
+        parser.error("--setup-check requires the graphical preview")
+    if args.camera_height_m is not None and args.camera_height_m <= 0:
+        parser.error("--camera-height-m must be positive")
+    if args.camera_distance_m is not None and args.camera_distance_m <= 0:
+        parser.error("--camera-distance-m must be positive")
     if args.rear_serve_feedback and args.handedness != "right":
         parser.error("--rear-serve-feedback currently requires --handedness right")
     return args
@@ -1396,6 +1669,8 @@ def main() -> None:
     sync_first_captured_at: float | None = None
     sync_latest_captured_at: float | None = None
     player: PlayerPose | None = None
+    latest_person_count: int | None = None
+    max_person_count = 0
     player_crop: tuple[int, int, int, int] | None = None
     last_detection_frame = -args.detector_interval
     last_detection_at = float("-inf")
@@ -1418,11 +1693,13 @@ def main() -> None:
         if args.realtime_video:
             assert args.video is not None
             async_capture = LatestFrameCapture(
-                str(args.video), args.width, args.height, realtime_video=True
+                str(args.video), args.width, args.height, realtime_video=True,
+                record_path=args.record_video,
             )
         else:
             async_capture = LatestFrameCapture(
-                args.camera if args.camera is not None else 0, args.width, args.height
+                args.camera if args.camera is not None else 0, args.width, args.height,
+                record_path=args.record_video,
             )
         frame_source: Iterator[FramePacket] = iter(async_capture)
         source_mode = "Real-time video simulation" if args.realtime_video else "Async camera capture"
@@ -1430,7 +1707,14 @@ def main() -> None:
     else:
         frame_source = frames(args.camera, args.video, args.width, args.height)
     session_started = time.perf_counter()
-    if args.rear_serve_feedback:
+    analysis_started = session_started
+    session_active = not args.setup_check
+    analysis_started_utc: str | None = (
+        datetime.now(timezone.utc).isoformat() if session_active else None
+    )
+    setup_gate = SetupGate() if args.setup_check else None
+    latest_setup_check: SetupCheck | None = None
+    if args.rear_serve_feedback and session_active:
         from .serve_feedback import LiveRearServeCoach
 
         live_serve_coach: LiveRearServeCoach | None = LiveRearServeCoach()
@@ -1442,11 +1726,19 @@ def main() -> None:
         live_serve_coach = None
     latest_feedback_lines: list[str] = []
     feedback_visible_until = float("-inf")
-    pose_feature_logger = (
+    pose_feature_logger: PoseFeatureLogger | None = (
         PoseFeatureLogger(args.pose_log, session_started)
-        if args.pose_log is not None
+        if args.pose_log is not None and session_active
         else None
     )
+    if async_capture is not None and session_active:
+        async_capture.start_recording(analysis_started)
+    if args.setup_check:
+        print(
+            "Setup check: stand at the serving position, show both feet, and "
+            "raise the hitting wrist overhead once. Press Space when READY.",
+            flush=True,
+        )
     warmup_ends = session_started + args.metrics_warmup_seconds
     session_ended = session_started
     status_last_at = session_started
@@ -1470,6 +1762,11 @@ def main() -> None:
                     result_lag = max(0, packet.sequence - completed_detection.request.sequence)
                     detector_result_latencies.append(result_latency)
                     detector_result_lags.append(result_lag)
+                    latest_person_count = detected_person_count(
+                        completed_detection.prediction,
+                        args.detector_score_threshold,
+                    )
+                    max_person_count = max(max_person_count, latest_person_count)
                     if time.perf_counter() >= warmup_ends:
                         steady_detector_results_completed += 1
                         steady_detector_result_latencies.append(result_latency)
@@ -1554,6 +1851,11 @@ def main() -> None:
                             detector_started = time.perf_counter()
                             detection_result = detector_inferencer(frame, return_vis=False)
                             detector_timings.append(time.perf_counter() - detector_started)
+                            latest_person_count = detected_person_count(
+                                detection_result,
+                                args.detector_score_threshold,
+                            )
+                            max_person_count = max(max_person_count, latest_person_count)
                             player_bbox = select_player_bbox(
                                 detection_result,
                                 frame.shape,
@@ -1638,13 +1940,26 @@ def main() -> None:
                     args.score_threshold,
                 )
                 handedness_timings.append(time.perf_counter() - handedness_started)
+                if setup_gate is not None and not session_active:
+                    latest_setup_check = setup_gate.observe(
+                        player=player,
+                        frame_shape=frame.shape,
+                        score_threshold=args.score_threshold,
+                        captured_at=packet.captured_at,
+                        dominant_hand=args.handedness,
+                        person_count=latest_person_count,
+                    )
                 feature_started = time.perf_counter()
-                temporal_pose = pose_feature_extractor.extract(
-                    player=player,
-                    sequence=packet.sequence,
-                    captured_at=packet.captured_at,
-                    handedness=handedness_estimator.snapshot.label,
-                    score_threshold=args.score_threshold,
+                temporal_pose = (
+                    pose_feature_extractor.extract(
+                        player=player,
+                        sequence=packet.sequence,
+                        captured_at=packet.captured_at,
+                        handedness=handedness_estimator.snapshot.label,
+                        score_threshold=args.score_threshold,
+                    )
+                    if session_active
+                    else None
                 )
                 if temporal_pose is not None:
                     temporal_pose_buffer.add(temporal_pose)
@@ -1658,7 +1973,7 @@ def main() -> None:
                     from .serve_feedback import live_feedback_lines
 
                     feedback = live_serve_coach.observe(
-                        temporal_pose_record(temporal_pose, session_started)
+                        temporal_pose_record(temporal_pose, analysis_started)
                     )
                     for assessment in feedback:
                         latest_feedback_lines = live_feedback_lines(assessment)
@@ -1791,6 +2106,26 @@ def main() -> None:
                 canvas, latency_metrics, (text_x, latency_y), cv2.FONT_HERSHEY_SIMPLEX,
                 detail_font, (40, 240, 40), text_thickness, cv2.LINE_AA,
             )
+            if not session_active:
+                setup_y = latency_y + max(22, round(32 * args.preview_scale))
+                setup_lines = (
+                    latest_setup_check.lines
+                    if latest_setup_check is not None
+                    else ("SETUP: waiting for a reliable player pose",)
+                )
+                for line in setup_lines:
+                    color = (40, 240, 40) if line.startswith(("[OK]", "READY")) else (0, 220, 255)
+                    cv2.putText(
+                        canvas,
+                        line,
+                        (text_x, setup_y),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        detail_font,
+                        color,
+                        text_thickness,
+                        cv2.LINE_AA,
+                    )
+                    setup_y += max(18, round(26 * args.preview_scale))
             if latest_feedback_lines and time.perf_counter() <= feedback_visible_until:
                 feedback_y = latency_y + max(22, round(32 * args.preview_scale))
                 for line in latest_feedback_lines:
@@ -1810,6 +2145,35 @@ def main() -> None:
             cv2.imshow("RTMPose Tennis", canvas)
             key = cv2.waitKey(1) & 0xFF
             displayed_at = time.perf_counter()
+            if key == ord(" ") and not session_active:
+                if latest_setup_check is None or not latest_setup_check.ready:
+                    print(
+                        "Setup is not ready yet; follow the yellow FIX/DO prompts.",
+                        flush=True,
+                    )
+                else:
+                    session_active = True
+                    analysis_started = displayed_at
+                    analysis_started_utc = datetime.now(timezone.utc).isoformat()
+                    pose_feature_extractor = PoseFeatureExtractor()
+                    temporal_pose_buffer = TemporalPoseBuffer(args.pose_buffer_seconds)
+                    if args.pose_log is not None:
+                        pose_feature_logger = PoseFeatureLogger(
+                            args.pose_log,
+                            analysis_started,
+                        )
+                    if args.rear_serve_feedback:
+                        from .serve_feedback import LiveRearServeCoach
+
+                        live_serve_coach = LiveRearServeCoach()
+                    if async_capture is not None:
+                        async_capture.start_recording(analysis_started)
+                    latest_feedback_lines = []
+                    print(
+                        "Session started: raw video, pose log, and personal baseline "
+                        "now share the same time origin.",
+                        flush=True,
+                    )
             display_timings.append(displayed_at - display_started)
             frame_age = displayed_at - packet.captured_at
             frame_age_timings.append(frame_age)
@@ -1834,13 +2198,17 @@ def main() -> None:
         session_ended = time.perf_counter()
         print("Stopping on Ctrl+C...", flush=True)
     finally:
-        capture_stats = async_capture.stats if async_capture is not None else CaptureStats(
-            count=processed_frames,
-            first_captured_at=sync_first_captured_at,
-            latest_captured_at=sync_latest_captured_at,
-        )
         if async_capture is not None:
             async_capture.close()
+            capture_stats = async_capture.stats
+            recording_stats = async_capture.recording_stats
+        else:
+            capture_stats = CaptureStats(
+                count=processed_frames,
+                first_captured_at=sync_first_captured_at,
+                latest_captured_at=sync_latest_captured_at,
+            )
+            recording_stats = RecordingStats(None, None, 0, 0.0, 0, 0, None, None)
         if detector_worker is not None:
             detector_worker.close()
         if pose_feature_logger is not None:
@@ -1983,6 +2351,87 @@ def main() -> None:
                 f"max streak={diagnostics.max_same_hit_streak}",
                 flush=True,
             )
+
+    if recording_stats.path is not None and recording_stats.frames:
+        print(
+            f"Raw camera recording: {recording_stats.path} "
+            f"({recording_stats.frames} frames); timestamps: "
+            f"{recording_stats.timestamp_path}",
+            flush=True,
+        )
+    if args.session_metadata is not None:
+        args.session_metadata.parent.mkdir(parents=True, exist_ok=True)
+        metadata = {
+            "schema": "rtmpose_tennis_session_v1",
+            "started_at_utc": analysis_started_utc,
+            "session_started": session_active,
+            "source": {
+                "kind": "video" if args.video is not None else "camera",
+                "camera_index": args.camera if args.video is None else None,
+                "input_video": str(args.video) if args.video is not None else None,
+                "requested_width": args.width,
+                "requested_height": args.height,
+                "async_camera": args.async_camera,
+            },
+            "setup": {
+                "check_enabled": args.setup_check,
+                "ready_at_start": (
+                    latest_setup_check.ready if latest_setup_check is not None else None
+                ),
+                "overhead_reach_seen": (
+                    setup_gate.overhead_reach_seen if setup_gate is not None else None
+                ),
+                "maximum_people_detected": max_person_count,
+            },
+            "camera": {
+                "view": args.camera_view,
+                "lens_height_m": args.camera_height_m,
+                "distance_to_player_m": args.camera_distance_m,
+            },
+            "player": {
+                "id": args.player_id,
+                "handedness": args.handedness,
+            },
+            "model": {
+                "pose": args.model,
+                "pose_device": args.device,
+                "detector": args.detector_model if hybrid_enabled else args.det_model,
+                "detector_device": args.detector_device,
+                "score_threshold": args.score_threshold,
+            },
+            "outputs": {
+                "pose_log": str(args.pose_log) if args.pose_log is not None else None,
+                "raw_video": (
+                    str(recording_stats.path) if recording_stats.path is not None else None
+                ),
+                "video_frame_timestamps": (
+                    str(recording_stats.timestamp_path)
+                    if recording_stats.timestamp_path is not None
+                    else None
+                ),
+            },
+            "capture": {
+                "frames": capture_stats.count,
+                "estimated_fps": capture_fps,
+                "recorded_frames": recording_stats.frames,
+                "recording_fps": recording_stats.fps,
+                "recording_width": recording_stats.width,
+                "recording_height": recording_stats.height,
+                "recording_first_time_seconds": recording_stats.first_time_seconds,
+                "recording_last_time_seconds": recording_stats.last_time_seconds,
+                "pose_samples": (
+                    pose_feature_logger.count if pose_feature_logger is not None else 0
+                ),
+                "analysis_duration_seconds": (
+                    max(0.0, session_ended - analysis_started) if session_active else 0.0
+                ),
+            },
+        }
+        args.session_metadata.write_text(
+            json.dumps(metadata, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"Session metadata: {args.session_metadata}", flush=True)
 
 
 if __name__ == "__main__":

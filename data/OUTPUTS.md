@@ -10,6 +10,10 @@ from Git. Keep the active product evidence easy to find:
 - `output/live/court-test-0-feedback.json` and
   `court-test-2-feedback.json`: current `body_phase_v4` and
   `phase_measurements_v2` reports.
+- New live runs use a common session stem: `.mp4` is the raw camera recording,
+  `-frames.jsonl` maps each raw frame to session time, `.jsonl` contains pose
+  samples on the same time axis, `-session.json` records the camera and run
+  metadata, and `-feedback.json` is the offline audit.
 - `output/serve/`: serve-development pose logs, frozen predictions, blind
   evaluations, and phase-development reports.
 

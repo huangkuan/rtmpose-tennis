@@ -239,10 +239,17 @@ For the prepared field test, use the launcher from the repository root:
 ./scripts/run_rear_live_test.sh
 ```
 
-It opens camera 0, runs the live rear-view coach, saves a timestamped pose log,
-and automatically creates an offline feedback report after you press `q` or
-Escape. Perform 10–15 serves in one continuous session. The first five reliable
-comparable serves build the live personal baseline, so feedback may begin on
+It opens camera 0 and begins with a setup check. Stand at the serving position,
+keep both feet visible, and raise the hitting wrist overhead once. The preview
+checks joint confidence, player size, room around the player, and overhead
+framing. When it shows `READY`, press Space to start the session. Setup movement
+is excluded from the personal baseline.
+
+The session saves the raw camera video, per-frame video timestamps, a synchronized
+pose log, and camera/session metadata. It automatically creates an offline
+feedback report after you press `q` or Escape. Perform 10–15 serves in one
+continuous session. The first five reliable comparable serves build the live
+personal baseline, so feedback may begin on
 serve six or later. Keep the camera fixed and frame the player's feet, full
 overhead reach, and landing area. If the server is not centered or camera 0 is
 not the intended device, launch with, for example:
@@ -251,9 +258,28 @@ not the intended device, launch with, for example:
 CAMERA_INDEX=1 PLAYER_REGION=left ./scripts/run_rear_live_test.sh
 ```
 
-Outputs are stored under `data/output/live/`. The JSONL file is the pose record;
-the matching `-feedback.json` file is the offline audit. The test launcher uses
-the prepared Apple Silicon MPS/CPU split, falling back to CPU pose inference when
+Record the measured lens height and approximate player distance in the session
+metadata with:
+
+```bash
+CAMERA_HEIGHT_M=1.1 CAMERA_DISTANCE_M=6 PLAYER_ID=player-1 \
+  ./scripts/run_rear_live_test.sh
+```
+
+Measure height from the court to the webcam lens. Distance is optional and may
+be approximate. Each run under `data/output/live/` creates:
+
+- `<session>.mp4`: unannotated raw camera frames.
+- `<session>-frames.jsonl`: the source capture sequence and monotonic session
+  time for every recorded video frame.
+- `<session>.jsonl`: normalized pose samples using the same session time origin.
+- `<session>-session.json`: camera placement, player, model, output paths, setup
+  result, and capture statistics.
+- `<session>-feedback.json`: the offline coaching audit.
+
+The frame timestamp sidecar is authoritative when matching a pose sample to a
+raw frame; video containers use a nominal constant frame rate. The test launcher
+uses the prepared Apple Silicon MPS/CPU split, falling back to CPU pose inference when
 MPS is unavailable. It can be pointed at another compatible environment with
 `RTMPOSE_PYTHON=/path/to/python` or given an explicit device with
 `POSE_DEVICE=cpu`.
@@ -262,10 +288,13 @@ The equivalent command without the launcher is:
 
 ```bash
 PYTORCH_ENABLE_MPS_FALLBACK=1 rtmpose-tennis \
-  --camera 0 --device mps --detector-device cpu --model small \
-  --detector-interval 30 --crop-margin 0.35 --tracking-alpha 0.35 \
-  --handedness right --rear-serve-feedback \
-  --pose-log ./data/output/rear-field-session.jsonl
+  --camera 0 --async-camera --device mps --detector-device cpu --model small \
+  --detector-interval 30 --async-detector --crop-margin 0.35 --tracking-alpha 0.35 \
+  --handedness right --rear-serve-feedback --setup-check \
+  --pose-log ./data/output/rear-field-session.jsonl \
+  --record-video ./data/output/rear-field-session.mp4 \
+  --session-metadata ./data/output/rear-field-session-session.json \
+  --camera-view rear --camera-height-m 1.1
 ```
 
 If another person is visible, add `--player-region left`, `center`, or `right`
@@ -544,10 +573,10 @@ IDE that launches Python. If `mps` causes an unsupported-operation error, omit
 frame. The application normalizes coordinates relative to hips/torso, buffers a
 time-bounded pose window, and can log the normalized sequence. Serve detection
 and confidence-gated rear-view feedback also run in the live loop when
-`--rear-serve-feedback` is enabled. The next prototype step is a real court
-session that evaluates camera framing, latency, false proposals, and which
-measurements survive ordinary lighting and clothing.
+`--rear-serve-feedback` is enabled. The next court comparison should use a
+measured lens height near 1.1 m and the built-in setup check, then compare phase
+availability and coaching stability with the two lower-camera sessions.
 
-For robust court use, the immediate upgrades are persistent person tracking,
-optional side/rear camera calibration, and a recording mode that saves
-timestamped keypoint sequences for labelling.
+For robust court use, the immediate remaining upgrades are stronger persistent
+person identity when coaches or bystanders enter the frame, camera-view
+calibration, and validation of coaching thresholds across players and setups.

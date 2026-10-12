@@ -36,6 +36,11 @@ The active runtime consists of:
 - `phase_measurements_v2` supplies descriptive phase-bound measurements.
 - `personal_baseline_v3` compares a reliable serve with the same player's recent
   reliable serves and emits at most one conservative, conditional cue.
+- The field launcher now holds the coaching session behind a framing check.
+  After the player shows both feet and an overhead wrist reach, `Space` starts a
+  fresh baseline plus synchronized raw MP4, per-frame timestamps, pose JSONL,
+  and session metadata. Optional `CAMERA_HEIGHT_M`, `CAMERA_DISTANCE_M`, and
+  `PLAYER_ID` environment values preserve the physical setup.
 
 Canonical field reports are generated from:
 
