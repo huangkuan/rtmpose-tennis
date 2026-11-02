@@ -58,6 +58,7 @@ echo "Session metadata: $METADATA"
 echo
 echo "The app first checks framing. Stand at the serve position and raise your"
 echo "hitting wrist overhead once; press Space only when the preview says READY."
+echo "For a diagnostic recording, press O to start with the displayed warnings."
 echo "Perform 10-15 serves at a natural pace. Press q or Escape to finish."
 echo "The first five reliable comparable serves build the personal baseline."
 echo

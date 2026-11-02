@@ -243,7 +243,11 @@ It opens camera 0 and begins with a setup check. Stand at the serving position,
 keep both feet visible, and raise the hitting wrist overhead once. The preview
 checks joint confidence, player size, room around the player, and overhead
 framing. When it shows `READY`, press Space to start the session. Setup movement
-is excluded from the personal baseline.
+is excluded from the personal baseline. Each `[OK]` line is only one setup
+requirement; recording does not begin until the separate `READY` line appears.
+For a diagnostic run, after overhead reach has been observed, press `O` to start
+with the remaining warnings. The metadata records the override and the final
+setup messages so the framing problem can be reviewed afterward.
 
 The session saves the raw camera video, per-frame video timestamps, a synchronized
 pose log, and camera/session metadata. It automatically creates an offline

@@ -1714,6 +1714,7 @@ def main() -> None:
     )
     setup_gate = SetupGate() if args.setup_check else None
     latest_setup_check: SetupCheck | None = None
+    setup_override_used = False
     if args.rear_serve_feedback and session_active:
         from .serve_feedback import LiveRearServeCoach
 
@@ -2113,6 +2114,14 @@ def main() -> None:
                     if latest_setup_check is not None
                     else ("SETUP: waiting for a reliable player pose",)
                 )
+                if (
+                    latest_setup_check is not None
+                    and latest_setup_check.overhead_reach_seen
+                    and not latest_setup_check.ready
+                ):
+                    setup_lines = setup_lines + (
+                        "[OPTION] press O to record with the current warnings",
+                    )
                 for line in setup_lines:
                     color = (40, 240, 40) if line.startswith(("[OK]", "READY")) else (0, 220, 255)
                     cv2.putText(
@@ -2145,13 +2154,25 @@ def main() -> None:
             cv2.imshow("RTMPose Tennis", canvas)
             key = cv2.waitKey(1) & 0xFF
             displayed_at = time.perf_counter()
-            if key == ord(" ") and not session_active:
-                if latest_setup_check is None or not latest_setup_check.ready:
+            if not session_active:
+                ready_start = bool(
+                    key == ord(" ")
+                    and latest_setup_check is not None
+                    and latest_setup_check.ready
+                )
+                override_start = bool(
+                    key in (ord("o"), ord("O"))
+                    and latest_setup_check is not None
+                    and latest_setup_check.overhead_reach_seen
+                )
+                if key == ord(" ") and not ready_start:
                     print(
-                        "Setup is not ready yet; follow the yellow FIX/DO prompts.",
+                        "Space did not start recording because setup is not READY. "
+                        "Follow the FIX prompts or press O to record with warnings.",
                         flush=True,
                     )
-                else:
+                if ready_start or override_start:
+                    setup_override_used = override_start
                     session_active = True
                     analysis_started = displayed_at
                     analysis_started_utc = datetime.now(timezone.utc).isoformat()
@@ -2170,8 +2191,10 @@ def main() -> None:
                         async_capture.start_recording(analysis_started)
                     latest_feedback_lines = []
                     print(
-                        "Session started: raw video, pose log, and personal baseline "
-                        "now share the same time origin.",
+                        "Session started"
+                        f"{' with setup warnings' if setup_override_used else ''}: "
+                        "raw video, pose log, and personal baseline now share "
+                        "the same time origin.",
                         flush=True,
                     )
             display_timings.append(displayed_at - display_started)
@@ -2378,10 +2401,21 @@ def main() -> None:
                 "ready_at_start": (
                     latest_setup_check.ready if latest_setup_check is not None else None
                 ),
+                "override_used": setup_override_used,
                 "overhead_reach_seen": (
                     setup_gate.overhead_reach_seen if setup_gate is not None else None
                 ),
                 "maximum_people_detected": max_person_count,
+                "last_check": (
+                    {
+                        "ready": latest_setup_check.ready,
+                        "messages": list(latest_setup_check.lines),
+                        "mean_required_joint_score": latest_setup_check.mean_required_score,
+                        "player_height_fraction": latest_setup_check.player_height_fraction,
+                    }
+                    if latest_setup_check is not None
+                    else None
+                ),
             },
             "camera": {
                 "view": args.camera_view,
