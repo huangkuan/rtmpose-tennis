@@ -1951,6 +1951,9 @@ def main() -> None:
                         person_count=latest_person_count,
                     )
                 feature_started = time.perf_counter()
+                # The async buffer can yield one packet captured just before the
+                # user starts recording. Keep the pose and raw-video time axes
+                # identical by excluding that stale pre-session packet.
                 temporal_pose = (
                     pose_feature_extractor.extract(
                         player=player,
@@ -1959,7 +1962,7 @@ def main() -> None:
                         handedness=handedness_estimator.snapshot.label,
                         score_threshold=args.score_threshold,
                     )
-                    if session_active
+                    if session_active and packet.captured_at >= analysis_started
                     else None
                 )
                 if temporal_pose is not None:
