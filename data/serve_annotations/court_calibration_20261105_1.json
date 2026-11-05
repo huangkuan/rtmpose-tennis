@@ -6,7 +6,7 @@
   "camera_view": "rear",
   "camera_index": 1,
   "camera_height_m": 0.9,
-  "camera_distance_m": 3.0,
+  "camera_distance_m": 3.5,
   "evaluation_role": "partial_medium_loading_calibration",
   "playback_speed": "normal",
   "player_scope": "single_primary_player",
