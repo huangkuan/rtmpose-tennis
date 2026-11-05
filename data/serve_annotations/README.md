@@ -58,3 +58,10 @@ serve-detection baseline assumes that the lists contain every complete serve
 and therefore treats that remaining footage as negative background. Do not add
 trophy, contact, or quality labels until their definitions have been agreed
 separately.
+
+`court_calibration_20261105_1.json` records the first synchronized outdoor
+calibration attempt. Visual review confirmed five complete serves, and the
+player identified all five as intended medium-loading serves. The file also
+preserves three false serve proposals as explicit non-serve movements. Its
+interval boundaries come from the detector and remain coarse; refine them
+before using the session for interval-accuracy evaluation.
