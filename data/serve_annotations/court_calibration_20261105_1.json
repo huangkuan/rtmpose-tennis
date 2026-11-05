@@ -7,6 +7,8 @@
   "camera_index": 1,
   "camera_height_m": 0.9,
   "camera_distance_m": 3.5,
+  "camera_distance_parameter_m": 3.0,
+  "camera_distance_source": "player correction after recording",
   "evaluation_role": "partial_medium_loading_calibration",
   "playback_speed": "normal",
   "player_scope": "single_primary_player",
@@ -26,5 +28,5 @@
     {"start": 11.320, "end": 13.020, "reason": "stationary overhead arm raise"},
     {"start": 47.940, "end": 49.640, "reason": "shoulder and arm movement"}
   ],
-  "notes": "Rain ended the session before the planned shallow, medium, and deep loading groups were completed. The player confirmed that all five complete serves used intended medium loading. Refine serve start and end boundaries before using this file for detector interval evaluation."
+  "notes": "Rain ended the session before the planned shallow, medium, and deep loading groups were completed. The player confirmed that all five complete serves used intended medium loading. The launcher recorded a 3.0 m distance parameter, while the player later corrected the physical camera distance to approximately 3.5 m. Refine serve start and end boundaries before using this file for detector interval evaluation."
 }
