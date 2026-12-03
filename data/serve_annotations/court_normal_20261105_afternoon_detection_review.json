@@ -1,5 +1,5 @@
 {
-  "schema": "live_session_detection_review_v1",
+  "schema": "live_session_detection_review_v2",
   "player_id": "kuan",
   "player_handedness": "right",
   "camera_view": "rear",
@@ -15,44 +15,507 @@
     {
       "session": "court-normal-20261105-afternoon-1",
       "source_report": "output/live/court-normal-20261105-afternoon-1-feedback.json",
-      "player_counts": {"completed_serves": 15, "toss_only_attempts": 4},
+      "player_counts": {
+        "completed_serves": 15,
+        "toss_only_attempts": 4
+      },
       "automatic_proposals": 20,
       "proposal_classification": {
-        "completed_serve": [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19, 20],
-        "toss_only_attempt": [4, 15],
-        "unrelated_movement": [12, 13, 14]
+        "completed_serve": [
+          1,
+          2,
+          3,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          16,
+          17,
+          18,
+          19,
+          20
+        ],
+        "toss_only_attempt": [
+          4,
+          15
+        ],
+        "unrelated_movement": [
+          12,
+          13,
+          14
+        ]
       },
       "undetected_toss_only_attempts": 2,
       "completed_serve_precision": 0.75,
-      "completed_serve_recall": 1.0
+      "completed_serve_recall": 1.0,
+      "reviewed_proposals": [
+        {
+          "proposal_number": 1,
+          "start": 6.653069666028022,
+          "end": 8.353069666028023,
+          "anchor": 7.553069666028023,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 2,
+          "start": 13.984109750040806,
+          "end": 15.684109750040808,
+          "anchor": 14.884109750040807,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 3,
+          "start": 22.280342165986077,
+          "end": 23.980342165986077,
+          "anchor": 23.180342165986076,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 4,
+          "start": 34.34143062508665,
+          "end": 36.04143062508665,
+          "anchor": 35.24143062508665,
+          "classification": "toss_only_attempt"
+        },
+        {
+          "proposal_number": 5,
+          "start": 39.83950650007464,
+          "end": 41.53950650007464,
+          "anchor": 40.73950650007464,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 6,
+          "start": 49.06936020802241,
+          "end": 50.769360208022405,
+          "anchor": 49.96936020802241,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 7,
+          "start": 57.86625570806209,
+          "end": 59.56625570806209,
+          "anchor": 58.76625570806209,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 8,
+          "start": 66.16366333307232,
+          "end": 67.86366333307232,
+          "anchor": 67.06366333307233,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 9,
+          "start": 76.39242325003724,
+          "end": 78.09242325003724,
+          "anchor": 77.29242325003725,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 10,
+          "start": 85.68890866604633,
+          "end": 87.38890866604633,
+          "anchor": 86.58890866604634,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 11,
+          "start": 93.8860435830662,
+          "end": 95.5860435830662,
+          "anchor": 94.7860435830662,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 12,
+          "start": 116.70944525001104,
+          "end": 118.40944525001105,
+          "anchor": 117.60944525001105,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 13,
+          "start": 123.57346737503539,
+          "end": 125.2734673750354,
+          "anchor": 124.4734673750354,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 14,
+          "start": 128.33830220801755,
+          "end": 130.03830220801757,
+          "anchor": 129.23830220801756,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 15,
+          "start": 132.971167791076,
+          "end": 134.67116779107602,
+          "anchor": 133.871167791076,
+          "classification": "toss_only_attempt"
+        },
+        {
+          "proposal_number": 16,
+          "start": 137.03585374997928,
+          "end": 138.7358537499793,
+          "anchor": 137.9358537499793,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 17,
+          "start": 146.4643795410171,
+          "end": 148.16437954101713,
+          "anchor": 147.36437954101712,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 18,
+          "start": 155.960961041064,
+          "end": 157.660961041064,
+          "anchor": 156.860961041064,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 19,
+          "start": 163.2927975830622,
+          "end": 164.9927975830622,
+          "anchor": 164.1927975830622,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 20,
+          "start": 170.65518179107457,
+          "end": 172.35518179107459,
+          "anchor": 171.55518179107457,
+          "classification": "completed_serve"
+        }
+      ]
     },
     {
       "session": "court-normal-20261105-afternoon-2",
       "source_report": "output/live/court-normal-20261105-afternoon-2-feedback.json",
-      "player_counts": {"completed_serves": 12, "toss_only_attempts": 3},
+      "player_counts": {
+        "completed_serves": 12,
+        "toss_only_attempts": 3
+      },
       "automatic_proposals": 19,
       "proposal_classification": {
-        "completed_serve": [3, 4, 5, 6, 8, 10, 12, 13, 16, 17, 18, 19],
-        "toss_only_attempt": [7, 15],
-        "unrelated_movement": [1, 2, 9, 11, 14]
+        "completed_serve": [
+          3,
+          4,
+          5,
+          6,
+          8,
+          10,
+          12,
+          13,
+          16,
+          17,
+          18,
+          19
+        ],
+        "toss_only_attempt": [
+          7,
+          15
+        ],
+        "unrelated_movement": [
+          1,
+          2,
+          9,
+          11,
+          14
+        ]
       },
       "undetected_toss_only_attempts": 1,
       "completed_serve_precision": 0.631578947368421,
-      "completed_serve_recall": 1.0
+      "completed_serve_recall": 1.0,
+      "reviewed_proposals": [
+        {
+          "proposal_number": 1,
+          "start": 0.032462709001265466,
+          "end": 1.0661267499206588,
+          "anchor": 0.26612674992065877,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 2,
+          "start": 4.167436333978548,
+          "end": 5.8674363339785485,
+          "anchor": 5.067436333978549,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 3,
+          "start": 7.229903708933852,
+          "end": 8.929903708933853,
+          "anchor": 8.129903708933853,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 4,
+          "start": 14.192915916931815,
+          "end": 15.892915916931816,
+          "anchor": 15.092915916931815,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 5,
+          "start": 21.557850834005514,
+          "end": 23.257850834005513,
+          "anchor": 22.457850834005512,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 6,
+          "start": 29.819837583950722,
+          "end": 31.51983758395072,
+          "anchor": 30.71983758395072,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 7,
+          "start": 35.45166270902846,
+          "end": 37.15166270902846,
+          "anchor": 36.35166270902846,
+          "classification": "toss_only_attempt"
+        },
+        {
+          "proposal_number": 8,
+          "start": 45.64814612492919,
+          "end": 47.34814612492919,
+          "anchor": 46.54814612492919,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 9,
+          "start": 51.01167299996596,
+          "end": 52.711672999965955,
+          "anchor": 51.91167299996596,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 10,
+          "start": 54.54362212496344,
+          "end": 56.24362212496344,
+          "anchor": 55.44362212496344,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 11,
+          "start": 59.34144170898944,
+          "end": 61.04144170898944,
+          "anchor": 60.24144170898944,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 12,
+          "start": 62.6402601249516,
+          "end": 64.3402601249516,
+          "anchor": 63.5402601249516,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 13,
+          "start": 70.67132262492086,
+          "end": 72.37132262492086,
+          "anchor": 71.57132262492087,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 14,
+          "start": 75.83642574995756,
+          "end": 77.53642574995756,
+          "anchor": 76.73642574995756,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 15,
+          "start": 80.86789966702926,
+          "end": 82.56789966702927,
+          "anchor": 81.76789966702927,
+          "classification": "toss_only_attempt"
+        },
+        {
+          "proposal_number": 16,
+          "start": 84.59944770894944,
+          "end": 86.29944770894944,
+          "anchor": 85.49944770894945,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 17,
+          "start": 89.66364066700916,
+          "end": 91.36364066700916,
+          "anchor": 90.56364066700917,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 18,
+          "start": 107.92313745899591,
+          "end": 109.62313745899591,
+          "anchor": 108.82313745899592,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 19,
+          "start": 115.15425854201894,
+          "end": 116.85425854201894,
+          "anchor": 116.05425854201894,
+          "classification": "completed_serve"
+        }
+      ]
     },
     {
       "session": "court-normal-20261105-afternoon-3",
       "source_report": "output/live/court-normal-20261105-afternoon-3-feedback.json",
-      "player_counts": {"completed_serves": 14, "toss_only_attempts": 2},
+      "player_counts": {
+        "completed_serves": 14,
+        "toss_only_attempts": 2
+      },
       "automatic_proposals": 16,
       "proposal_classification": {
-        "completed_serve": [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        "completed_serve": [
+          2,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
         "toss_only_attempt": [],
-        "unrelated_movement": [1, 3]
+        "unrelated_movement": [
+          1,
+          3
+        ]
       },
       "undetected_toss_only_attempts": 2,
       "completed_serve_precision": 0.875,
-      "completed_serve_recall": 1.0
+      "completed_serve_recall": 1.0,
+      "reviewed_proposals": [
+        {
+          "proposal_number": 1,
+          "start": 0.03008191694971174,
+          "end": 1.4641918750246987,
+          "anchor": 0.6641918750246987,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 2,
+          "start": 7.62677362493705,
+          "end": 9.32677362493705,
+          "anchor": 8.52677362493705,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 3,
+          "start": 12.05881633402314,
+          "end": 13.758816334023141,
+          "anchor": 12.95881633402314,
+          "classification": "unrelated_movement"
+        },
+        {
+          "proposal_number": 4,
+          "start": 22.855028042010964,
+          "end": 24.555028042010964,
+          "anchor": 23.755028042010963,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 5,
+          "start": 30.51778058395721,
+          "end": 32.21778058395721,
+          "anchor": 31.41778058395721,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 6,
+          "start": 47.91142033392098,
+          "end": 49.611420333920975,
+          "anchor": 48.81142033392098,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 7,
+          "start": 52.14310904198792,
+          "end": 53.843109041987915,
+          "anchor": 53.04310904198792,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 8,
+          "start": 61.007067792024465,
+          "end": 62.70706779202446,
+          "anchor": 61.90706779202446,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 9,
+          "start": 67.63692545893136,
+          "end": 69.33692545893136,
+          "anchor": 68.53692545893136,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 10,
+          "start": 74.40102095892652,
+          "end": 76.10102095892653,
+          "anchor": 75.30102095892653,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 11,
+          "start": 80.7987505420111,
+          "end": 82.49875054201111,
+          "anchor": 81.69875054201111,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 12,
+          "start": 89.12990191697608,
+          "end": 90.82990191697608,
+          "anchor": 90.02990191697609,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 13,
+          "start": 95.02637920903507,
+          "end": 96.72637920903507,
+          "anchor": 95.92637920903508,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 14,
+          "start": 105.08885733401402,
+          "end": 106.78885733401403,
+          "anchor": 105.98885733401403,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 15,
+          "start": 112.65350737494882,
+          "end": 114.35350737494882,
+          "anchor": 113.55350737494882,
+          "classification": "completed_serve"
+        },
+        {
+          "proposal_number": 16,
+          "start": 119.09024862493388,
+          "end": 120.79024862493388,
+          "anchor": 119.99024862493388,
+          "classification": "completed_serve"
+        }
+      ]
     }
   ],
   "aggregate": {
@@ -66,5 +529,5 @@
     "completed_serve_precision": 0.7454545454545455,
     "completed_serve_recall": 1.0
   },
-  "notes": "This is a proposal-level review, not a frame-accurate interval annotation. Several completed serves were found with an early overhead peak, so phase timing must be reviewed separately before using the generated coaching reports."
+  "notes": "Proposal windows and anchors preserve the reviewed detector output so later completion gates can be benchmarked reproducibly. Several completed serves were found with an early overhead anchor, so phase timing must be reviewed separately before using the generated coaching reports."
 }
