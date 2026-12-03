@@ -65,3 +65,9 @@ player identified all five as intended medium-loading serves. The file also
 preserves three false serve proposals as explicit non-serve movements. Its
 interval boundaries come from the detector and remain coarse; refine them
 before using the session for interval-accuracy evaluation.
+
+`court_normal_20261105_afternoon_detection_review.json` reviews three longer
+outdoor sessions at the proposal level. It separates completed serves,
+toss-only attempts, and unrelated preparation or ball-collection movements.
+The review is suitable for serve-detector error analysis, but it does not
+provide frame-accurate phase or serve boundaries.

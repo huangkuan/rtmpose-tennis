@@ -1,0 +1,70 @@
+{
+  "schema": "live_session_detection_review_v1",
+  "player_id": "kuan",
+  "player_handedness": "right",
+  "camera_view": "rear",
+  "camera_height_m": 0.9,
+  "camera_distance_m": 3.5,
+  "time_unit": "seconds",
+  "review_basis": [
+    "player-supplied counts of completed and toss-only attempts",
+    "visual review of each automatic proposal against synchronized raw video"
+  ],
+  "target_event": "completed serve",
+  "sessions": [
+    {
+      "session": "court-normal-20261105-afternoon-1",
+      "source_report": "output/live/court-normal-20261105-afternoon-1-feedback.json",
+      "player_counts": {"completed_serves": 15, "toss_only_attempts": 4},
+      "automatic_proposals": 20,
+      "proposal_classification": {
+        "completed_serve": [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19, 20],
+        "toss_only_attempt": [4, 15],
+        "unrelated_movement": [12, 13, 14]
+      },
+      "undetected_toss_only_attempts": 2,
+      "completed_serve_precision": 0.75,
+      "completed_serve_recall": 1.0
+    },
+    {
+      "session": "court-normal-20261105-afternoon-2",
+      "source_report": "output/live/court-normal-20261105-afternoon-2-feedback.json",
+      "player_counts": {"completed_serves": 12, "toss_only_attempts": 3},
+      "automatic_proposals": 19,
+      "proposal_classification": {
+        "completed_serve": [3, 4, 5, 6, 8, 10, 12, 13, 16, 17, 18, 19],
+        "toss_only_attempt": [7, 15],
+        "unrelated_movement": [1, 2, 9, 11, 14]
+      },
+      "undetected_toss_only_attempts": 1,
+      "completed_serve_precision": 0.631578947368421,
+      "completed_serve_recall": 1.0
+    },
+    {
+      "session": "court-normal-20261105-afternoon-3",
+      "source_report": "output/live/court-normal-20261105-afternoon-3-feedback.json",
+      "player_counts": {"completed_serves": 14, "toss_only_attempts": 2},
+      "automatic_proposals": 16,
+      "proposal_classification": {
+        "completed_serve": [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        "toss_only_attempt": [],
+        "unrelated_movement": [1, 3]
+      },
+      "undetected_toss_only_attempts": 2,
+      "completed_serve_precision": 0.875,
+      "completed_serve_recall": 1.0
+    }
+  ],
+  "aggregate": {
+    "completed_serves": 41,
+    "toss_only_attempts": 9,
+    "automatic_proposals": 55,
+    "completed_serve_proposals": 41,
+    "toss_only_proposals": 4,
+    "unrelated_movement_proposals": 10,
+    "undetected_toss_only_attempts": 5,
+    "completed_serve_precision": 0.7454545454545455,
+    "completed_serve_recall": 1.0
+  },
+  "notes": "This is a proposal-level review, not a frame-accurate interval annotation. Several completed serves were found with an early overhead peak, so phase timing must be reviewed separately before using the generated coaching reports."
+}
