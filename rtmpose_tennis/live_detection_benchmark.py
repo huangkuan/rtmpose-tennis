@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .intervals import Interval
-from .serve_detection import ServeParameters, build_timeline, propose_field_session
+from .serve_detection import (
+    COMPLETION_OVERHEAD_HEIGHT_SHOULDER_WIDTHS,
+    COMPLETION_OVERHEAD_MINIMUM_SAMPLES,
+    COMPLETION_TOSS_TRAVEL_SHOULDER_WIDTHS,
+    ServeParameters,
+    build_timeline,
+    propose_field_session,
+)
 
 
 FIELD_PARAMETERS = ServeParameters(
@@ -16,6 +23,16 @@ FIELD_PARAMETERS = ServeParameters(
     before_peak=0.9,
     after_peak=0.8,
     require_complete_sequence=True,
+    require_completed_motion=True,
+)
+
+BASELINE_FIELD_PARAMETERS = ServeParameters(
+    threshold_quantile=0.0,
+    minimum_separation=3.0,
+    before_peak=0.9,
+    after_peak=0.8,
+    require_complete_sequence=True,
+    require_completed_motion=False,
 )
 
 
@@ -148,7 +165,9 @@ def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def evaluate_current_detector(
-    review: dict[str, Any], live_output_dir: Path
+    review: dict[str, Any],
+    live_output_dir: Path,
+    parameters: ServeParameters = FIELD_PARAMETERS,
 ) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     for session in review["sessions"]:
@@ -160,13 +179,27 @@ def evaluate_current_detector(
             video=session["session"],
             camera_view=str(review.get("camera_view", "rear")),
         )
-        candidates = propose_field_session(timeline, FIELD_PARAMETERS)
+        candidates = propose_field_session(timeline, parameters)
         results.append(evaluate_session(session, candidates))
     report = aggregate(results)
     report["review_schema"] = review["schema"]
     report["matching_rule"] = (
         "one candidate peak per reviewed proposal window; nearest anchor wins"
     )
+    if parameters.require_completed_motion:
+        report["completed_motion_gate"] = {
+            "toss_vertical_travel_shoulder_widths": (
+                COMPLETION_TOSS_TRAVEL_SHOULDER_WIDTHS
+            ),
+            "overhead_height_shoulder_widths": (
+                COMPLETION_OVERHEAD_HEIGHT_SHOULDER_WIDTHS
+            ),
+            "minimum_overhead_samples": COMPLETION_OVERHEAD_MINIMUM_SAMPLES,
+            "development_status": (
+                "replayed on three same-player development sessions; fresh-player "
+                "and fresh-session validation is still required"
+            ),
+        }
     return report
 
 
@@ -188,7 +221,17 @@ def main() -> None:
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
 
-    report = evaluate_current_detector(load_review(args.review), args.live_output_dir)
+    review = load_review(args.review)
+    baseline = evaluate_current_detector(
+        review, args.live_output_dir, BASELINE_FIELD_PARAMETERS
+    )
+    report = evaluate_current_detector(review, args.live_output_dir)
+    print(
+        "Baseline: "
+        f"TP={baseline['true_positives']}/{baseline['completed_serve_truth']}, "
+        f"proposals={baseline['proposals']}, FP={baseline['false_positives']}, "
+        f"precision={baseline['precision']:.1%}, recall={baseline['recall']:.1%}"
+    )
     print(
         "Completed-serve detection: "
         f"TP={report['true_positives']}/{report['completed_serve_truth']}, "
@@ -203,6 +246,7 @@ def main() -> None:
             f"recall={session['recall']:.1%}"
         )
     if args.report is not None:
+        report["baseline_without_completed_motion_gate"] = baseline
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"Report: {args.report}")

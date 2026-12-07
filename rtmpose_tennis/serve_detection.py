@@ -18,6 +18,10 @@ RIGHT_SHOULDER = 6
 TOSS_WRIST = 9
 DOMINANT_WRIST = 10
 
+COMPLETION_TOSS_TRAVEL_SHOULDER_WIDTHS = 1.50
+COMPLETION_OVERHEAD_HEIGHT_SHOULDER_WIDTHS = 0.50
+COMPLETION_OVERHEAD_MINIMUM_SAMPLES = 2
+
 
 @dataclass(frozen=True)
 class ServeTimeline:
@@ -30,6 +34,7 @@ class ServeTimeline:
     verified_contacts: tuple[Interval | None, ...]
     serve_sequence_valid: np.ndarray | None = None
     dominant_height: np.ndarray | None = None
+    completed_motion_valid: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,7 @@ class ServeParameters:
     before_peak: float
     after_peak: float
     require_complete_sequence: bool = False
+    require_completed_motion: bool = False
 
 
 def _odd_window(timestamps: np.ndarray, seconds: float) -> int:
@@ -154,6 +160,108 @@ def _serve_sequence_gate(
     return valid
 
 
+def _image_keypoints_from_records(
+    records: list[dict[str, Any]],
+    keypoints: np.ndarray,
+    torso_scale: np.ndarray,
+) -> np.ndarray | None:
+    if not all(
+        record.get("hip_center_px") is not None
+        and record.get("shoulder_center_px") is not None
+        and record.get("features", {}).get("shoulder_angle_rad") is not None
+        for record in records
+    ):
+        return None
+    hip_centers = np.asarray(
+        [record["hip_center_px"] for record in records], dtype=np.float64
+    )
+    shoulder_centers = np.asarray(
+        [record["shoulder_center_px"] for record in records], dtype=np.float64
+    )
+    shoulder_angles = np.asarray(
+        [record["features"]["shoulder_angle_rad"] for record in records],
+        dtype=np.float64,
+    )
+    image_keypoints = np.full_like(keypoints, np.nan)
+    for index, angle in enumerate(shoulder_angles):
+        if not np.isfinite(angle) or not np.isfinite(torso_scale[index]):
+            continue
+        x_axis = np.asarray([np.cos(angle), np.sin(angle)])
+        y_axis = np.asarray([-x_axis[1], x_axis[0]])
+        if np.dot(y_axis, hip_centers[index] - shoulder_centers[index]) < 0.0:
+            y_axis *= -1.0
+        image_keypoints[index] = hip_centers[index] + torso_scale[index] * (
+            keypoints[index, :, 0, None] * x_axis
+            + keypoints[index, :, 1, None] * y_axis
+        )
+    return image_keypoints
+
+
+def _completed_motion_gate(
+    timestamps: np.ndarray,
+    image_keypoints: np.ndarray,
+    torso_scale: np.ndarray,
+) -> np.ndarray:
+    """Confirm a toss followed by a genuinely overhead hitting-wrist reach.
+
+    The check runs after a candidate has had time to develop. Image-space
+    vertical motion is used because the torso-aligned coordinates rotate with
+    the player and can make a lowered wrist appear high during a tracking error.
+    """
+    shoulder_y = (
+        image_keypoints[:, LEFT_SHOULDER, 1]
+        + image_keypoints[:, RIGHT_SHOULDER, 1]
+    ) / 2.0
+    toss_y = image_keypoints[:, TOSS_WRIST, 1]
+    dominant_y = image_keypoints[:, DOMINANT_WRIST, 1]
+    valid = np.zeros(timestamps.size, dtype=bool)
+    for index, timestamp in enumerate(timestamps):
+        evidence_start = int(
+            np.searchsorted(timestamps, timestamp - 1.80, side="left")
+        )
+        toss_end = int(np.searchsorted(timestamps, timestamp + 0.20, side="right"))
+        overhead_start = int(
+            np.searchsorted(timestamps, timestamp - 0.10, side="left")
+        )
+        overhead_end = int(
+            np.searchsorted(timestamps, timestamp + 1.50, side="right")
+        )
+        scale_end = max(toss_end, overhead_end)
+        if toss_end - evidence_start < 2 or overhead_end - overhead_start < 2:
+            continue
+        stable_scale = float(np.nanmedian(torso_scale[evidence_start:scale_end]))
+        if not np.isfinite(stable_scale) or stable_scale <= 1.0:
+            continue
+        # RTMPose still supplies a temporally useful coordinate during brief
+        # wrist occlusions. Requiring every extreme to cross a single-frame
+        # score threshold removed real serves in the reviewed court sessions.
+        # Candidate-level wrist confidence remains enforced by the detector.
+        toss_valid = np.isfinite(toss_y[evidence_start:toss_end])
+        overhead_valid = (
+            np.isfinite(dominant_y[overhead_start:overhead_end])
+            & np.isfinite(shoulder_y[overhead_start:overhead_end])
+        )
+        if np.count_nonzero(toss_valid) < 2 or not np.any(overhead_valid):
+            continue
+        toss_values = toss_y[evidence_start:toss_end][toss_valid]
+        toss_travel = float(np.ptp(toss_values) / stable_scale)
+        overhead_heights = (
+            (
+                shoulder_y[overhead_start:overhead_end]
+                - dominant_y[overhead_start:overhead_end]
+            )[overhead_valid]
+            / stable_scale
+        )
+        valid[index] = (
+            toss_travel >= COMPLETION_TOSS_TRAVEL_SHOULDER_WIDTHS
+            and np.count_nonzero(
+                overhead_heights >= COMPLETION_OVERHEAD_HEIGHT_SHOULDER_WIDTHS
+            )
+            >= COMPLETION_OVERHEAD_MINIMUM_SAMPLES
+        )
+    return valid
+
+
 def build_timeline_from_records(
     records: list[dict[str, Any]],
     *,
@@ -246,6 +354,16 @@ def build_timeline_from_records(
         toss_height,
         dominant_height,
     )
+    image_keypoints = _image_keypoints_from_records(records, keypoints, torso_scale)
+    completed_motion_valid = (
+        None
+        if image_keypoints is None
+        else _completed_motion_gate(
+            timestamps,
+            image_keypoints,
+            torso_scale,
+        )
+    )
     return ServeTimeline(
         video=video,
         camera_view=camera_view,
@@ -256,6 +374,7 @@ def build_timeline_from_records(
         verified_contacts=(),
         serve_sequence_valid=serve_sequence_valid,
         dominant_height=dominant_height,
+        completed_motion_valid=completed_motion_valid,
     )
 
 
@@ -311,6 +430,7 @@ def build_timeline(
         verified_contacts=verified_contacts,
         serve_sequence_valid=base.serve_sequence_valid,
         dominant_height=base.dominant_height,
+        completed_motion_valid=base.completed_motion_valid,
     )
 
 
@@ -431,6 +551,15 @@ def propose_field_session(
             for kept in selected
         ):
             selected.append(int(index))
+    # Classify the selected motion event rather than filtering every local
+    # wrist peak before non-maximum suppression. Otherwise rejecting one event
+    # can expose a weaker nearby peak from the same non-serve motion.
+    if parameters.require_completed_motion:
+        if timeline.completed_motion_valid is None:
+            return []
+        selected = [
+            index for index in selected if timeline.completed_motion_valid[index]
+        ]
     video_start = float(timeline.timestamps[0])
     video_end = float(timeline.timestamps[-1])
     return [

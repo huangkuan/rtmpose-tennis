@@ -95,6 +95,7 @@ FIELD_SESSION_PARAMETERS = ServeParameters(
     before_peak=0.90,
     after_peak=0.80,
     require_complete_sequence=True,
+    require_completed_motion=True,
 )
 
 # A slow, deliberate field serve can produce a high preparation peak more than
@@ -1481,7 +1482,7 @@ class LiveRearServeCoach:
             self.serve_count += 1
             assessment["serve_number"] = self.serve_count
             assessment["detector_score"] = proposal.score
-            assessment["overhead_phase_source"] = "live_version_two_detector_peak"
+            assessment["overhead_phase_source"] = "live_completed_motion_gate_v1_peak"
             assessment["coaching_feedback"] = personal_baseline_feedback(
                 assessment,
                 self.assessment_history[-12:],
@@ -2052,7 +2053,7 @@ def analyze_pose_log(
             }
             for proposal in proposals
         ]
-        detection_mode = "fully_automatic_field_overhead_proposals"
+        detection_mode = "fully_automatic_completed_motion_gate_v1"
     assessments: list[dict[str, Any]] = []
     serve_number = 0
     for segment in segments_to_analyze:
@@ -2062,7 +2063,11 @@ def analyze_pose_log(
         predicted_peak = predicted_peak_by_truth.get((start, end))
         if predicted_peak is not None:
             overhead_time = float(predicted_peak)
-            overhead_source = "version_two_detector_peak"
+            overhead_source = (
+                "version_two_detector_peak"
+                if annotated_segments
+                else "completed_motion_gate_v1_peak"
+            )
         else:
             inside = (timeline.timestamps >= start) & (timeline.timestamps <= end)
             if np.any(inside):
