@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import argparse
+import json
 import threading
 import time
 from collections import Counter, deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
 import cv2
 import numpy as np
-from mmdet.apis import DetInferencer
-from mmpose.apis import MMPoseInferencer
+
+from rtmpose_tennis.analytics import CoachingEvent, FrameAnalysis, TennisPoseAnalyzer
+
+if TYPE_CHECKING:
+    from mmdet.apis import DetInferencer
+    from mmpose.apis import MMPoseInferencer
 
 POSE_MODEL_PRESETS = {
     "tiny": "rtmpose-t_8xb256-420e_coco-256x192",
@@ -31,6 +36,182 @@ COCO_KEYPOINT_NAMES = (
     "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee",
     "right_knee", "left_ankle", "right_ankle",
 )
+# Mapping from COCO-17 index -> MediaPipe 33-landmark index
+MEDIAPIPE_TO_COCO_INDICES = (
+    0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28,
+)
+DEFAULT_MEDIAPIPE_MODEL_CANDIDATES = (
+    Path("models/pose_landmarker_full.task"),
+    Path(__file__).resolve().parent.parent / "models" / "pose_landmarker_full.task",
+    Path(__file__).resolve().parent.parent.parent / "coaching" / "prototypes" / "pose_landmarker_full.task",
+)
+DEFAULT_YOLO_POSE_CANDIDATES = (
+    Path("models/yolo11s-pose.pt"),
+    Path("yolo11s-pose.pt"),
+    Path("yolo11n-pose.pt"),
+    Path(__file__).resolve().parent.parent / "models" / "yolo11s-pose.pt",
+)
+
+
+def _central_area_rank(
+    area: float,
+    box_centre: np.ndarray,
+    frame_shape: tuple[int, ...],
+) -> float:
+    height, width = frame_shape[:2]
+    centre = np.array([width / 2, height / 2], dtype=np.float64)
+    distance_penalty = 1.0 + float(np.linalg.norm(box_centre - centre)) / max(width, height)
+    return area / distance_penalty
+
+
+def crop_stereo_half(frame: np.ndarray, stereo_side: str) -> np.ndarray:
+    """Crop the left or right eye from a side-by-side stereo frame."""
+    if stereo_side == "none":
+        return frame
+    half_width = frame.shape[1] // 2
+    if half_width <= 0:
+        return frame
+    if stereo_side == "left":
+        return frame[:, :half_width]
+    if stereo_side == "right":
+        return frame[:, half_width:]
+    raise ValueError(f"Unsupported stereo_side: {stereo_side!r}")
+
+
+def find_mediapipe_model(explicit_path: Path | None) -> Path | None:
+    if explicit_path is not None:
+        return explicit_path if explicit_path.exists() else None
+    for candidate in DEFAULT_MEDIAPIPE_MODEL_CANDIDATES:
+        if candidate.exists():
+            return candidate
+    return None
+
+
+class MediaPipePoseEstimator:
+    """Single-player COCO-17 pose estimator backed by MediaPipe PoseLandmarker."""
+
+    def __init__(
+        self,
+        model_path: Path,
+        score_threshold: float = 0.3,
+    ) -> None:
+        import mediapipe as mp
+        from mediapipe.tasks.python import BaseOptions
+        from mediapipe.tasks.python.vision import (
+            PoseLandmarker,
+            PoseLandmarkerOptions,
+            RunningMode,
+        )
+
+        self._mp = mp
+        self._score_threshold = float(score_threshold)
+        self._last_timestamp_ms = -1
+        options = PoseLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(model_path)),
+            running_mode=RunningMode.VIDEO,
+            num_poses=1,
+            min_pose_detection_confidence=0.4,
+            min_tracking_confidence=0.4,
+            min_pose_presence_confidence=0.4,
+            output_segmentation_masks=False,
+        )
+        self._landmarker = PoseLandmarker.create_from_options(options)
+
+    def infer(self, frame: np.ndarray, timestamp_seconds: float) -> PlayerPose | None:
+        height, width = frame.shape[:2]
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
+        ts_ms = max(self._last_timestamp_ms + 1, int(round(timestamp_seconds * 1000.0)))
+        self._last_timestamp_ms = ts_ms
+        result = self._landmarker.detect_for_video(mp_image, ts_ms)
+        if not result.pose_landmarks:
+            return None
+        landmarks = result.pose_landmarks[0]
+        keypoints = np.zeros((17, 2), dtype=np.float32)
+        scores = np.zeros((17,), dtype=np.float32)
+        for coco_idx, mp_idx in enumerate(MEDIAPIPE_TO_COCO_INDICES):
+            lm = landmarks[mp_idx]
+            keypoints[coco_idx] = (float(lm.x) * width, float(lm.y) * height)
+            scores[coco_idx] = float(getattr(lm, "visibility", 1.0) or 0.0)
+        visible = keypoints[scores >= self._score_threshold]
+        bbox: np.ndarray | None = None
+        if len(visible) >= 2:
+            lo = visible.min(axis=0)
+            hi = visible.max(axis=0)
+            pad_x = max(10.0, 0.1 * float(hi[0] - lo[0]))
+            pad_y = max(10.0, 0.08 * float(hi[1] - lo[1]))
+            bbox = np.array(
+                [
+                    max(0.0, float(lo[0]) - pad_x),
+                    max(0.0, float(lo[1]) - pad_y),
+                    min(float(width), float(hi[0]) + pad_x),
+                    min(float(height), float(hi[1]) + pad_y),
+                ],
+                dtype=np.float32,
+            )
+        return PlayerPose(keypoints=keypoints, scores=scores, bbox=bbox)
+
+    def close(self) -> None:
+        self._landmarker.close()
+
+
+def find_yolo_pose_model(explicit_path: Path | None) -> Path | None:
+    if explicit_path is not None:
+        return explicit_path if explicit_path.exists() else None
+    for candidate in DEFAULT_YOLO_POSE_CANDIDATES:
+        if candidate.exists():
+            return candidate
+    return None
+
+
+class YOLOPoseEstimator:
+    """COCO-17 pose estimator backed by Ultralytics YOLO-pose."""
+
+    def __init__(
+        self,
+        model_path: Path,
+        device: str | None = None,
+        conf: float = 0.25,
+    ) -> None:
+        from ultralytics import YOLO
+
+        self._model = YOLO(str(model_path))
+        self._device = device
+        self._conf = float(conf)
+
+    def infer(self, frame: np.ndarray) -> PlayerPose | None:
+        kwargs: dict[str, Any] = {"conf": self._conf, "verbose": False}
+        if self._device is not None:
+            kwargs["device"] = self._device
+        results = self._model(frame, **kwargs)
+        if not results:
+            return None
+        result = results[0]
+        if result.boxes is None or result.keypoints is None or len(result.boxes) == 0:
+            return None
+        boxes = result.boxes.xyxy.cpu().numpy()
+        kpts_xy = result.keypoints.xy.cpu().numpy()
+        kpts_conf = (
+            result.keypoints.conf.cpu().numpy()
+            if result.keypoints.conf is not None
+            else np.ones(kpts_xy.shape[:2], dtype=np.float32)
+        )
+        best_idx: int | None = None
+        best_rank = -1.0
+        for idx, box in enumerate(boxes):
+            area = max(0.0, float(box[2] - box[0])) * max(0.0, float(box[3] - box[1]))
+            box_centre = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], dtype=np.float64)
+            rank = _central_area_rank(area, box_centre, frame.shape)
+            if best_idx is None or rank > best_rank:
+                best_idx = idx
+                best_rank = rank
+        if best_idx is None:
+            return None
+        return PlayerPose(
+            keypoints=np.asarray(kpts_xy[best_idx], dtype=np.float32),
+            scores=np.asarray(kpts_conf[best_idx], dtype=np.float32),
+            bbox=np.asarray(boxes[best_idx], dtype=np.float32),
+        )
 
 
 @dataclass
@@ -47,6 +228,7 @@ class FramePacket:
     captured_at: float
     sequence: int
     dropped: int = 0
+    media_timestamp: float | None = None
 
 
 @dataclass(frozen=True)
@@ -144,7 +326,9 @@ class LatestFrameCapture:
         width: int,
         height: int,
         realtime_video: bool = False,
+        stereo_side: str = "none",
     ) -> None:
+        self._stereo_side = stereo_side
         self._capture = cv2.VideoCapture(source)
         if not realtime_video:
             self._capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
@@ -223,7 +407,7 @@ class LatestFrameCapture:
                         self._first_captured_at = captured_at
                     self._latest_captured_at = captured_at
                     self._latest = FramePacket(
-                        frame=frame,
+                        frame=crop_stereo_half(frame, self._stereo_side),
                         decode_seconds=decoded_at - decode_started,
                         captured_at=captured_at,
                         sequence=self._sequence,
@@ -362,8 +546,6 @@ def select_player(result: dict[str, Any], frame_shape: tuple[int, ...]) -> Playe
     This keeps bystanders from displacing the athlete in typical court framing.
     A tracker can replace this function later without changing downstream code.
     """
-    height, width = frame_shape[:2]
-    centre = np.array([width / 2, height / 2])
     best: tuple[float, dict[str, Any], np.ndarray | None] | None = None
     for instance in _instances(result):
         box = _bbox(instance)
@@ -381,8 +563,7 @@ def select_player(result: dict[str, Any], frame_shape: tuple[int, ...]) -> Playe
             lo, hi = visible.min(axis=0), visible.max(axis=0)
             area = float(np.prod(hi - lo))
             box_centre = (lo + hi) / 2
-        distance_penalty = 1.0 + np.linalg.norm(box_centre - centre) / max(width, height)
-        rank = area / distance_penalty
+        rank = _central_area_rank(area, box_centre, frame_shape)
         if best is None or rank > best[0]:
             best = (rank, instance, box)
     if best is None:
@@ -447,6 +628,97 @@ def draw_player(
         cv2.rectangle(canvas, (x1, y1), (x2, y2), (80, 230, 80),
                       max(1, round(2 * visual_scale)))
     return canvas
+
+
+def format_analysis_brief(analysis: FrameAnalysis | None) -> str:
+    """Format a compact one-line summary of current pose & intention."""
+    if analysis is None:
+        return "intent=n/a"
+    intent = analysis.intention
+    stroke = f"({intent.stroke_hint})" if intent.stroke_hint else ""
+    if analysis.metrics is None:
+        return f"intent={intent.label}{stroke} [{intent.reason}]"
+    m = analysis.metrics
+    return (
+        f"intent={intent.label}{stroke} ({intent.confidence:.0%}) | "
+        f"bal={m.balance_state}({m.balance_direction}) | "
+        f"knees={m.knee_state} | stance={m.stance_state} | rot={m.trunk_rotation}"
+    )
+
+
+def draw_analysis_overlay(
+    canvas: np.ndarray,
+    analysis: FrameAnalysis | None,
+    last_event: CoachingEvent | None,
+    visual_scale: float = 1.0,
+) -> None:
+    """Draw Phase 1 pose & intention analytics along the bottom of the frame."""
+    if analysis is None:
+        return
+    height = canvas.shape[0]
+    text_x = max(5, round(20 * visual_scale))
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = max(0.35, 0.55 * visual_scale)
+    thickness = max(1, round(1.8 * visual_scale))
+    line_gap = max(16, round(24 * visual_scale))
+
+    intent = analysis.intention
+    stroke = f" [{intent.stroke_hint}]" if intent.stroke_hint else ""
+    intent_color = (
+        (60, 220, 255)
+        if intent.label in ("forward_swing", "follow_through")
+        else (80, 235, 140)
+        if intent.label != "insufficient_visibility"
+        else (140, 140, 240)
+    )
+    intent_text = f"Intention: {intent.label}{stroke} ({intent.confidence:.0%})"
+    if analysis.metrics is not None:
+        m = analysis.metrics
+        pose_text = (
+            f"Pose: bal={m.balance_state} ({m.balance_direction}) | "
+            f"knees={m.knee_state} | stance={m.stance_state} | rot={m.trunk_rotation}"
+        )
+    else:
+        pose_text = f"Pose: {intent.reason or 'unavailable'}"
+
+    y_bottom = height - max(14, round(20 * visual_scale))
+    if last_event is not None:
+        cue_text = f"Coach: {last_event.summary}"
+        cv2.putText(
+            canvas, cue_text, (text_x, y_bottom), font, scale,
+            (80, 200, 255), thickness, cv2.LINE_AA,
+        )
+        y_pose = y_bottom - line_gap
+    else:
+        y_pose = y_bottom
+    y_intent = y_pose - line_gap
+
+    cv2.putText(
+        canvas, pose_text, (text_x, y_pose), font, scale,
+        (230, 230, 230), thickness, cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas, intent_text, (text_x, y_intent), font, scale,
+        intent_color, thickness, cv2.LINE_AA,
+    )
+
+
+def write_analytics_record(
+    handle: Any,
+    frame_index: int,
+    packet: FramePacket,
+    analysis: FrameAnalysis,
+) -> None:
+    """Append a single JSONL analytics record for offline review."""
+    record: dict[str, Any] = {
+        "frame_index": frame_index,
+        "sequence": packet.sequence,
+        "timestamp": round(analysis.timestamp, 4),
+        "intention": asdict(analysis.intention),
+        "metrics": asdict(analysis.metrics) if analysis.metrics is not None else None,
+        "event": asdict(analysis.event) if analysis.event is not None else None,
+    }
+    handle.write(json.dumps(record) + "\n")
 
 
 def scale_player_pose(player: PlayerPose | None, scale: float) -> PlayerPose | None:
@@ -650,6 +922,7 @@ def frames(
     video: Path | None,
     width: int,
     height: int,
+    stereo_side: str = "none",
 ) -> Iterator[FramePacket]:
     source: int | str = str(video) if video is not None else (camera if camera is not None else 0)
     capture = cv2.VideoCapture(source)
@@ -659,6 +932,7 @@ def frames(
     if not capture.isOpened():
         kind = "video" if video is not None else "camera"
         raise RuntimeError(f"Could not open {kind}: {source}")
+    video_fps = float(capture.get(cv2.CAP_PROP_FPS)) if video is not None else 0.0
     try:
         sequence = 0
         while True:
@@ -670,7 +944,18 @@ def frames(
                 if video is not None:
                     break
                 raise RuntimeError("Camera stopped returning frames")
-            yield FramePacket(frame, decode_seconds, captured_at, sequence)
+            media_timestamp = (
+                sequence / video_fps
+                if video is not None and video_fps > 0.0
+                else None
+            )
+            yield FramePacket(
+                crop_stereo_half(frame, stereo_side),
+                decode_seconds,
+                captured_at,
+                sequence,
+                media_timestamp=media_timestamp,
+            )
             sequence += 1
     finally:
         capture.release()
@@ -797,6 +1082,47 @@ def parse_args() -> argparse.Namespace:
         metavar="SECONDS",
         help="Headless live-metrics reporting interval (default: 2)",
     )
+    parser.add_argument(
+        "--no-analyze",
+        action="store_true",
+        help="Disable Phase 1 pose & intention analytics",
+    )
+    parser.add_argument(
+        "--handedness",
+        choices=("right", "left"),
+        default="right",
+        help="Player dominant hand for stroke intention inference (default: right)",
+    )
+    parser.add_argument(
+        "--analytics-log",
+        type=Path,
+        default=None,
+        help="Optional path to write per-frame pose & intention analytics as JSONL",
+    )
+    parser.add_argument(
+        "--stereo-side",
+        choices=("none", "left", "right"),
+        default="none",
+        help="Crop one half of a side-by-side stereo camera/video feed (default: none)",
+    )
+    parser.add_argument(
+        "--pose-backend",
+        choices=("auto", "mmpose", "yolo", "mediapipe"),
+        default="auto",
+        help="Pose backend (auto uses MMPose, else YOLO-pose, else MediaPipe if available)",
+    )
+    parser.add_argument(
+        "--yolo-model",
+        type=Path,
+        default=None,
+        help="Path to YOLO pose weights (e.g. yolo11s-pose.pt) when using yolo backend",
+    )
+    parser.add_argument(
+        "--mediapipe-model",
+        type=Path,
+        default=None,
+        help="Path to MediaPipe pose_landmarker_*.task file when using mediapipe backend",
+    )
     args = parser.parse_args()
     if args.infer_every < 1:
         parser.error("--infer-every must be at least 1")
@@ -844,12 +1170,97 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
+def resolve_pose_backend(
+    requested: str,
+    mediapipe_model: Path | None,
+    yolo_model: Path | None = None,
+) -> tuple[str, Path | None]:
+    """Select an available pose backend ('mmpose', 'yolo', or 'mediapipe')."""
+    if requested in ("auto", "mmpose"):
+        try:
+            import mmpose  # noqa: F401
+            return "mmpose", None
+        except ImportError:
+            if requested == "mmpose":
+                raise RuntimeError(
+                    "MMPose backend requested, but mmpose is not installed. "
+                    "Run ./scripts/setup_macos.sh or use --pose-backend yolo/mediapipe."
+                )
+
+    if requested in ("auto", "yolo"):
+        try:
+            import ultralytics  # noqa: F401
+            resolved_yolo = find_yolo_pose_model(yolo_model)
+            if resolved_yolo is not None:
+                return "yolo", resolved_yolo
+            if requested == "yolo":
+                if yolo_model is not None:
+                    raise RuntimeError(f"YOLO pose model not found: {yolo_model}")
+                return "yolo", Path("yolo11s-pose.pt")
+        except ImportError as exc:
+            if requested == "yolo":
+                raise RuntimeError(
+                    "YOLO backend requested, but ultralytics is not installed."
+                ) from exc
+
+    try:
+        import mediapipe  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "No supported pose backend found (mmpose, ultralytics+model, or mediapipe). "
+            "Run ./scripts/setup_macos.sh or pass --pose-backend yolo --yolo-model PATH."
+        ) from exc
+
+    resolved_model = find_mediapipe_model(mediapipe_model)
+    if resolved_model is None:
+        raise RuntimeError(
+            "MediaPipe backend selected, but no pose_landmarker_*.task model was found. "
+            "Pass --mediapipe-model PATH."
+        )
+    return "mediapipe", resolved_model
+
+
 def main() -> None:
     args = parse_args()
-    hybrid_enabled = bool(args.detector_interval or args.detector_interval_seconds)
+    backend, resolved_backend_model = resolve_pose_backend(
+        args.pose_backend, args.mediapipe_model, args.yolo_model
+    )
+    hybrid_enabled = (
+        backend == "mmpose" and bool(args.detector_interval or args.detector_interval_seconds)
+    )
     pose_model_name = POSE_MODEL_PRESETS.get(args.model, args.model)
     base_kwargs: dict[str, Any] = {"pose2d": pose_model_name, "device": args.device}
-    if hybrid_enabled:
+    mediapipe_estimator: MediaPipePoseEstimator | None = None
+    yolo_estimator: YOLOPoseEstimator | None = None
+    if backend == "yolo":
+        assert resolved_backend_model is not None
+        print(
+            f"Initializing YOLO pose ({resolved_backend_model.name}, "
+            f"device={args.device or 'auto'}); infer every {args.infer_every} frame(s)...",
+            flush=True,
+        )
+        yolo_estimator = YOLOPoseEstimator(
+            resolved_backend_model,
+            device=args.device,
+            conf=args.detector_score_threshold,
+        )
+        detector_inferencer = None
+        crop_inferencer = None
+        inferencer = None
+    elif backend == "mediapipe":
+        assert resolved_backend_model is not None
+        print(
+            f"Initializing MediaPipe PoseLandmarker ({resolved_backend_model.name}); "
+            f"infer every {args.infer_every} frame(s)...",
+            flush=True,
+        )
+        mediapipe_estimator = MediaPipePoseEstimator(
+            resolved_backend_model, score_threshold=args.score_threshold
+        )
+        detector_inferencer = None
+        crop_inferencer = None
+        inferencer = None
+    elif hybrid_enabled:
         detector_device = args.detector_device or ("cpu" if args.device == "mps" else args.device)
         schedule = (
             f"detect every {args.detector_interval_seconds:g} seconds"
@@ -862,16 +1273,14 @@ def main() -> None:
             f"{schedule}"
             f"{' asynchronously' if args.async_detector else ''})"
         )
-    elif args.whole_image:
-        mode = "whole image (detector bypassed)"
-    else:
-        mode = "person detector + pose"
-    print(
-        f"Initializing RTMPose model '{args.model}': {mode}; "
-        f"infer every {args.infer_every} frame(s)...",
-        flush=True,
-    )
-    if hybrid_enabled:
+        print(
+            f"Initializing RTMPose model '{args.model}': {mode}; "
+            f"infer every {args.infer_every} frame(s)...",
+            flush=True,
+        )
+        from mmdet.apis import DetInferencer
+        from mmpose.apis import MMPoseInferencer
+
         print(f"Loading detector-only model '{args.detector_model}'...", flush=True)
         detector_inferencer = DetInferencer(
             model=args.detector_model,
@@ -881,6 +1290,14 @@ def main() -> None:
         disable_flip_test(crop_inferencer)
         inferencer = None
     else:
+        mode = "whole image (detector bypassed)" if args.whole_image else "person detector + pose"
+        print(
+            f"Initializing RTMPose model '{args.model}': {mode}; "
+            f"infer every {args.infer_every} frame(s)...",
+            flush=True,
+        )
+        from mmpose.apis import MMPoseInferencer
+
         kwargs = dict(base_kwargs)
         if args.whole_image:
             kwargs["det_model"] = "whole_image"
@@ -934,6 +1351,22 @@ def main() -> None:
     last_detection_frame = -args.detector_interval
     last_detection_at = float("-inf")
     redetection_reason: str | None = None
+    analyzer = (
+        None
+        if args.no_analyze
+        else TennisPoseAnalyzer(
+            handedness=args.handedness,
+            score_threshold=args.score_threshold,
+            min_keypoints=args.tracking_min_keypoints,
+        )
+    )
+    latest_analysis: FrameAnalysis | None = None
+    latest_event: CoachingEvent | None = None
+    analytics_log_file = (
+        args.analytics_log.open("w", encoding="utf-8")
+        if args.analytics_log is not None and analyzer is not None
+        else None
+    )
     detector_worker = (
         LatestDetectorWorker(detector_inferencer)
         if args.async_detector and detector_inferencer is not None
@@ -952,18 +1385,28 @@ def main() -> None:
         if args.realtime_video:
             assert args.video is not None
             async_capture = LatestFrameCapture(
-                str(args.video), args.width, args.height, realtime_video=True
+                str(args.video),
+                args.width,
+                args.height,
+                realtime_video=True,
+                stereo_side=args.stereo_side,
             )
         else:
             async_capture = LatestFrameCapture(
-                args.camera if args.camera is not None else 0, args.width, args.height
+                args.camera if args.camera is not None else 0,
+                args.width,
+                args.height,
+                stereo_side=args.stereo_side,
             )
         frame_source: Iterator[FramePacket] = iter(async_capture)
         source_mode = "Real-time video simulation" if args.realtime_video else "Async camera capture"
         print(f"{source_mode} enabled: stale frames will be replaced.", flush=True)
     else:
-        frame_source = frames(args.camera, args.video, args.width, args.height)
+        frame_source = frames(
+            args.camera, args.video, args.width, args.height, stereo_side=args.stereo_side
+        )
     session_started = time.perf_counter()
+    analysis_started: float | None = None
     warmup_ends = session_started + args.metrics_warmup_seconds
     session_ended = session_started
     status_last_at = session_started
@@ -1128,6 +1571,25 @@ def main() -> None:
                         edge_diagnostics.observe(missing_crop_assessment)
                         if time.perf_counter() >= warmup_ends:
                             steady_edge_diagnostics.observe(missing_crop_assessment)
+                elif yolo_estimator is not None:
+                    frame_stage = "pose"
+                    stage_started = time.perf_counter()
+                    player = yolo_estimator.infer(frame)
+                    stage_seconds = time.perf_counter() - stage_started
+                    pose_timings.append(stage_seconds)
+                    session_pose_timings.append(stage_seconds)
+                elif mediapipe_estimator is not None:
+                    frame_stage = "pose"
+                    stage_started = time.perf_counter()
+                    analysis_ts = (
+                        packet.media_timestamp
+                        if packet.media_timestamp is not None
+                        else packet.captured_at
+                    )
+                    player = mediapipe_estimator.infer(frame, analysis_ts)
+                    stage_seconds = time.perf_counter() - stage_started
+                    pose_timings.append(stage_seconds)
+                    session_pose_timings.append(stage_seconds)
                 else:
                     frame_stage = "pose" if args.whole_image else "detector"
                     if frame_stage == "detector":
@@ -1149,6 +1611,30 @@ def main() -> None:
                     pose_output_frames += 1
                     if time.perf_counter() >= warmup_ends:
                         steady_pose_output_frames += 1
+                if analyzer is not None:
+                    analysis_ts = (
+                        packet.media_timestamp
+                        if packet.media_timestamp is not None
+                        else packet.captured_at
+                    )
+                    if analysis_started is None:
+                        analysis_started = analysis_ts
+                    latest_analysis = analyzer.update(
+                        player.keypoints if player is not None else None,
+                        player.scores if player is not None else None,
+                        analysis_ts,
+                    )
+                    if latest_analysis.event is not None:
+                        latest_event = latest_analysis.event
+                        print(
+                            f"Coach event [t={latest_event.timestamp - analysis_started:.1f}s]: "
+                            f"{latest_event.summary}",
+                            flush=True,
+                        )
+                    if analytics_log_file is not None:
+                        write_analytics_record(
+                            analytics_log_file, frame_index, packet, latest_analysis
+                        )
             if args.headless:
                 completed_at = time.perf_counter()
                 frame_age = completed_at - packet.captured_at
@@ -1183,16 +1669,18 @@ def main() -> None:
                         dropped_frames,
                         captured_so_far - processed_frames,
                     )
-                    print(
+                    status_line = (
                         "Headless status: "
                         f"pose output={rate(interval_pose_outputs, interval_duration):.1f} FPS, "
                         f"processed={rate(processed_frames, completed_at - session_started):.1f} FPS, "
                         f"age p50/p95={percentile_ms(frame_age_timings, 50)}/"
                         f"{percentile_ms(frame_age_timings, 95)} ms, "
                         f"pose={average_ms(pose_timings)} ms, "
-                        f"dropped={100.0 * skipped_so_far / max(captured_so_far, 1):.1f}%",
-                        flush=True,
+                        f"dropped={100.0 * skipped_so_far / max(captured_so_far, 1):.1f}%"
                     )
+                    if analyzer is not None:
+                        status_line += f" | {format_analysis_brief(latest_analysis)}"
+                    print(status_line, flush=True)
                     status_last_at = completed_at
                     status_last_pose_outputs = pose_output_frames
                 loop_timings.append(completed_at - loop_started)
@@ -1264,7 +1752,9 @@ def main() -> None:
                 detail_font, (40, 240, 40), text_thickness, cv2.LINE_AA,
             )
             # `player.keypoints` and `player.scores` are the stable hand-off to the
-            # future temporal gesture classifier and feedback engine.
+            # temporal gesture classifier and feedback engine.
+            if analyzer is not None:
+                draw_analysis_overlay(canvas, latest_analysis, latest_event, args.preview_scale)
             cv2.imshow("RTMPose Tennis", canvas)
             key = cv2.waitKey(1) & 0xFF
             displayed_at = time.perf_counter()
@@ -1301,6 +1791,10 @@ def main() -> None:
             async_capture.close()
         if detector_worker is not None:
             detector_worker.close()
+        if mediapipe_estimator is not None:
+            mediapipe_estimator.close()
+        if analytics_log_file is not None:
+            analytics_log_file.close()
         if not args.headless:
             cv2.destroyAllWindows()
     session_duration = max(0.0, session_ended - session_started)
@@ -1413,6 +1907,18 @@ def main() -> None:
                 f"max streak={diagnostics.max_same_hit_streak}",
                 flush=True,
             )
+    if analyzer is not None:
+        coach_summary = analyzer.summary()
+        print(
+            "Coach analytics: "
+            f"valid={coach_summary['valid_pose_frames']}/{coach_summary['frames_analyzed']}, "
+            f"balanced={coach_summary['balanced_pct']:.1f}%, "
+            f"off_balance={coach_summary['off_balance_pct']:.1f}%, "
+            f"strokes={format_counts(Counter(coach_summary['strokes']))}, "
+            f"intentions={format_top_counts(Counter(coach_summary['intentions']))}, "
+            f"events={coach_summary['event_count']}",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":
