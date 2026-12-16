@@ -530,10 +530,59 @@ class TennisPoseAnalyzer:
         )
         return max_wrist_h > 0.35 or max_toss_h > 0.45
 
-    def _infer_stroke_from_recent_prep(self, current: _PoseSnapshot) -> str:
-        """Determine whether an active swing looks like forehand, backhand, or serve/overhead."""
-        if self._has_recent_serve_prep(current, lookback=0.90):
+    def _classify_overhead_stroke(self, current: _PoseSnapshot) -> str:
+        """Distinguish 'serve', 'overhead', or ambiguous 'serve_or_overhead'."""
+        recent = [s for s in self._history if current.timestamp - s.timestamp <= 1.80]
+        if not recent:
             return "serve_or_overhead"
+
+        prep_start = next(
+            (
+                s.timestamp
+                for s in recent
+                if (s.dom_wrist_height_rel_shoulder is not None and s.dom_wrist_height_rel_shoulder >= 0.20)
+                or (s.non_dom_wrist_height_rel_shoulder is not None and s.non_dom_wrist_height_rel_shoulder >= 0.25)
+            ),
+            current.timestamp,
+        )
+        prep_duration = max(0.0, current.timestamp - prep_start)
+        pre_prep = [s for s in recent if s.timestamp < prep_start]
+        pre_speeds = [abs(s.hip_vx) for s in pre_prep]
+        had_pre_footwork = bool(pre_speeds) and (
+            max(pre_speeds) >= 0.85 or float(np.mean(pre_speeds)) >= 0.50
+        )
+
+        non_dom_samples = [
+            (s.timestamp, s.non_dom_wrist_height_rel_shoulder)
+            for s in recent
+            if s.non_dom_wrist_height_rel_shoulder is not None
+        ]
+        first_toss_peak_t = next((ts for ts, h in non_dom_samples if h >= 0.35), None)
+        has_toss_peak = first_toss_peak_t is not None
+        rose_from_low = (
+            first_toss_peak_t is not None
+            and any(h <= -0.05 for ts, h in non_dom_samples if ts < first_toss_peak_t)
+        )
+        full_toss_peak_t = next((ts for ts, h in non_dom_samples if h >= 0.50), None)
+        full_ball_toss = (
+            full_toss_peak_t is not None
+            and any(h <= -0.20 for ts, h in non_dom_samples if ts < full_toss_peak_t)
+        )
+
+        if full_ball_toss:
+            return "serve"
+        if had_pre_footwork and not rose_from_low:
+            return "overhead"
+        if (rose_from_low or (has_toss_peak and prep_duration >= 0.35)) and not had_pre_footwork:
+            return "serve"
+        if non_dom_samples and max(h for _, h in non_dom_samples) < 0.20 and had_pre_footwork:
+            return "overhead"
+        return "serve_or_overhead"
+
+    def _infer_stroke_from_recent_prep(self, current: _PoseSnapshot) -> str:
+        """Determine whether an active swing looks like forehand, backhand, serve, or overhead."""
+        if self._has_recent_serve_prep(current, lookback=0.90):
+            return self._classify_overhead_stroke(current)
 
         # Look at where the swing originated (0.08..0.45s before peak)
         prep_samples = [
@@ -646,10 +695,10 @@ class TennisPoseAnalyzer:
                     current.dom_wrist_height_rel_shoulder is not None
                     and current.dom_wrist_height_rel_shoulder > 0.40
                 ):
-                    self._swing_stroke_type = "serve_or_overhead"
+                    self._swing_stroke_type = self._classify_overhead_stroke(current)
             self._active_swing_until = t + 0.16
             self._last_swing_peak_at = t
-            if self._swing_stroke_type == "serve_or_overhead":
+            if self._swing_stroke_type in ("serve", "overhead", "serve_or_overhead"):
                 self._last_serve_peak_at = t
             self._poor_posture_since = None
             conf = min(0.95, 0.65 + 0.08 * (current.dom_wrist_speed - self.swing_speed_threshold))
@@ -691,18 +740,29 @@ class TennisPoseAnalyzer:
                 event,
             )
 
-        # 3. Serve / overhead trophy preparation
-        if (
+        # 3. Serve / overhead trophy & ball-toss preparation
+        dom_high = (
             current.dom_wrist_height_rel_shoulder is not None
             and current.dom_wrist_height_rel_shoulder >= 0.35
-        ):
+        )
+        toss_high = (
+            current.non_dom_wrist_height_rel_shoulder is not None
+            and current.non_dom_wrist_height_rel_shoulder >= 0.55
+        )
+        if dom_high or toss_high:
             self._poor_posture_since = None
+            overhead_kind = self._classify_overhead_stroke(current)
+            reason = (
+                f"wrist_above_shoulder={current.dom_wrist_height_rel_shoulder:.2f}"
+                if dom_high and current.dom_wrist_height_rel_shoulder is not None
+                else f"toss_above_shoulder={current.non_dom_wrist_height_rel_shoulder:.2f}"
+            )
             return (
                 IntentionEstimate(
-                    label="serve_or_overhead_prep",
+                    label=f"{overhead_kind}_prep",
                     confidence=0.82,
-                    stroke_hint="serve_or_overhead",
-                    reason=f"wrist_above_shoulder={current.dom_wrist_height_rel_shoulder:.2f}",
+                    stroke_hint=overhead_kind,
+                    reason=reason,
                 ),
                 None,
             )

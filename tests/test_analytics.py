@@ -365,8 +365,49 @@ def test_serve_deep_racquet_drop_and_post_serve_recovery() -> None:
         t += 0.08
 
     assert len(events) == 1
-    assert events[0].stroke == "serve_or_overhead"
-    assert analyzer.stroke_counts == {"serve_or_overhead": 1}
+    assert events[0].stroke == "serve"
+    assert analyzer.stroke_counts == {"serve": 1}
+
+
+def test_overhead_smash_after_footwork_is_distinguished_from_serve() -> None:
+    """Lateral movement/backpedaling followed by overhead strike should classify as overhead."""
+    analyzer = TennisPoseAnalyzer(handedness="right")
+    t = 0.0
+    # Player shuffles laterally tracking a lob (no waist-to-overhead ball toss)
+    for i in range(8):
+        res = analyzer.update(
+            *make_pose(facing="toward_camera", hip_x=320.0 + i * 18.0),
+            timestamp=t,
+        )
+        t += 0.04
+
+    # Compact overhead trophy prep (2 frames) & fast smash strike
+    for _ in range(2):
+        res_prep = analyzer.update(
+            *make_pose(
+                facing="toward_camera",
+                hip_x=450.0,
+                right_wrist_offset=(-30.0, -180.0),
+                left_wrist_offset=(25.0, -90.0),
+            ),
+            timestamp=t,
+        )
+        t += 0.04
+    assert res_prep.intention.label == "overhead_prep"
+    assert res_prep.intention.stroke_hint == "overhead"
+    t += 0.06
+
+    res_swing = analyzer.update(
+        *make_pose(
+            facing="toward_camera",
+            hip_x=450.0,
+            right_wrist_offset=(30.0, -15.0),
+            left_wrist_offset=(25.0, -45.0),
+        ),
+        timestamp=t,
+    )
+    assert res_swing.intention.label == "forward_swing"
+    assert res_swing.intention.stroke_hint == "overhead"
 
 
 def test_split_step_and_lateral_movement() -> None:
