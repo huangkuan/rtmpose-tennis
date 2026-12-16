@@ -300,6 +300,75 @@ def test_serve_or_overhead_prep_and_swing() -> None:
     assert res_swing.intention.stroke_hint == "serve_or_overhead"
 
 
+def test_serve_deep_racquet_drop_and_post_serve_recovery() -> None:
+    """Serve with ~0.5s racquet drop and post-serve arm uncrossing should emit only 1 serve event."""
+    analyzer = TennisPoseAnalyzer(handedness="right")
+    events = []
+    for i in range(4):
+        res = analyzer.update(*make_pose(facing="away_from_camera"), timestamp=i * 0.033)
+        if res.event is not None:
+            events.append(res.event)
+
+    # Trophy + high ball toss on left arm, then 0.45s deep racquet drop near shoulder height
+    res = analyzer.update(
+        *make_pose(
+            facing="away_from_camera",
+            right_wrist_offset=(45.0, -175.0),
+            left_wrist_offset=(-35.0, -195.0),
+        ),
+        timestamp=0.20,
+    )
+    if res.event is not None:
+        events.append(res.event)
+    for step in range(1, 14):
+        res = analyzer.update(
+            *make_pose(
+                facing="away_from_camera",
+                shoulder_half_w=24.0,
+                right_wrist_offset=(35.0, -110.0),
+                left_wrist_offset=(-30.0, -175.0),
+            ),
+            timestamp=0.20 + step * 0.035,
+        )
+        if res.event is not None:
+            events.append(res.event)
+
+    # Downward serve pronation / follow-through across left hip
+    t = 0.70
+    for wx, wy in ((35.0, -120.0), (15.0, -40.0), (-45.0, 15.0), (-55.0, 20.0)):
+        res = analyzer.update(
+            *make_pose(facing="away_from_camera", right_wrist_offset=(wx, wy)),
+            timestamp=t,
+        )
+        if res.event is not None:
+            events.append(res.event)
+        t += 0.06
+
+    # Hold follow-through briefly to emit event
+    for _ in range(4):
+        res = analyzer.update(
+            *make_pose(facing="away_from_camera", right_wrist_offset=(-55.0, 20.0)),
+            timestamp=t,
+        )
+        if res.event is not None:
+            events.append(res.event)
+        t += 0.05
+
+    # Post-serve recovery: bring racket back across hips at moderate speed (0.6..1.5s post-peak)
+    for wx in (-40.0, -10.0, 30.0, 60.0, 25.0, 10.0):
+        res = analyzer.update(
+            *make_pose(facing="away_from_camera", right_wrist_offset=(wx, -30.0)),
+            timestamp=t,
+        )
+        if res.event is not None:
+            events.append(res.event)
+        t += 0.08
+
+    assert len(events) == 1
+    assert events[0].stroke == "serve_or_overhead"
+    assert analyzer.stroke_counts == {"serve_or_overhead": 1}
+
+
 def test_split_step_and_lateral_movement() -> None:
     analyzer = TennisPoseAnalyzer(handedness="right")
     # Unweight upward (negative Y velocity)

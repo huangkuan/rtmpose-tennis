@@ -111,6 +111,7 @@ class _PoseSnapshot:
     ref_dom_side_proj: float | None = None
     ref_dom_wrist_height: float | None = None
     dom_wrist_height_rel_shoulder: float | None = None
+    non_dom_wrist_height_rel_shoulder: float | None = None
     wrist_separation_ratio: float | None = None
 
 
@@ -186,6 +187,7 @@ class TennisPoseAnalyzer:
         # Active swing / phase tracking state
         self._active_swing_until: float = -1e9
         self._last_swing_peak_at: float = -1e9
+        self._last_serve_peak_at: float = -1e9
         self._swing_stroke_type: str = "forehand"
         self._swing_peak_speed: float = 0.0
         self._swing_origin_side: str | None = None
@@ -366,10 +368,13 @@ class TennisPoseAnalyzer:
 
         dom_side_proj: float | None = None
         dom_wrist_height_rel_shoulder: float | None = None
+        non_dom_wrist_height_rel_shoulder: float | None = None
         if dom_wrist is not None:
             dom_side_proj = (float(dom_wrist[0] - hip_mid[0]) * dom_axis_sign) / torso_height
             # Positive means wrist is ABOVE shoulder (smaller image Y)
             dom_wrist_height_rel_shoulder = float(shoulder_mid[1] - dom_wrist[1]) / torso_height
+        if non_dom_wrist is not None:
+            non_dom_wrist_height_rel_shoulder = float(shoulder_mid[1] - non_dom_wrist[1]) / torso_height
 
         wrist_separation_ratio: float | None = None
         if dom_wrist is not None and non_dom_wrist is not None:
@@ -392,6 +397,7 @@ class TennisPoseAnalyzer:
             trunk_rotation=trunk_rotation,
             facing=facing,
             dom_wrist_height_rel_shoulder=dom_wrist_height_rel_shoulder,
+            non_dom_wrist_height_rel_shoulder=non_dom_wrist_height_rel_shoulder,
             wrist_separation_ratio=wrist_separation_ratio,
         )
 
@@ -511,15 +517,22 @@ class TennisPoseAnalyzer:
 
         self._history.append(current)
 
-    def _infer_stroke_from_recent_prep(self, current: _PoseSnapshot) -> str:
-        """Determine whether an active swing looks like forehand, backhand, or serve/overhead."""
-        # Check overhead height first (current or within last 0.25s)
-        recent = [s for s in self._history if current.timestamp - s.timestamp <= 0.30]
+    def _has_recent_serve_prep(self, current: _PoseSnapshot, lookback: float = 0.90) -> bool:
+        """Return True if hitting arm or ball-toss arm was raised overhead recently."""
+        recent = [s for s in self._history if current.timestamp - s.timestamp <= lookback]
         max_wrist_h = max(
             (s.dom_wrist_height_rel_shoulder for s in recent if s.dom_wrist_height_rel_shoulder is not None),
             default=-1.0,
         )
-        if max_wrist_h > 0.42:
+        max_toss_h = max(
+            (s.non_dom_wrist_height_rel_shoulder for s in recent if s.non_dom_wrist_height_rel_shoulder is not None),
+            default=-1.0,
+        )
+        return max_wrist_h > 0.35 or max_toss_h > 0.45
+
+    def _infer_stroke_from_recent_prep(self, current: _PoseSnapshot) -> str:
+        """Determine whether an active swing looks like forehand, backhand, or serve/overhead."""
+        if self._has_recent_serve_prep(current, lookback=0.90):
             return "serve_or_overhead"
 
         # Look at where the swing originated (0.08..0.45s before peak)
@@ -552,8 +565,25 @@ class TennisPoseAnalyzer:
         cur_h = current.dom_wrist_height_rel_shoulder
         ref_h = current.ref_dom_wrist_height
 
-        # Raising racket from chest/shoulder into overhead trophy pose
-        if cur_h is not None and ref_h is not None and cur_h >= 0.32 and cur_h > ref_h + 0.20:
+        # Raising racket from chest/shoulder upward into overhead trophy pose
+        if (
+            cur_h is not None
+            and ref_h is not None
+            and cur_h >= -0.15
+            and cur_h > ref_h + 0.16
+            and current.dom_wrist_vy < -1.2
+            and (cur_h >= 0.32 or current.dom_wrist_speed < 5.5)
+        ):
+            return True
+
+        # Serve racquet-drop coil: dropping from high trophy behind head while staying above/near shoulder
+        if (
+            cur_h is not None
+            and ref_h is not None
+            and ref_h >= 0.30
+            and cur_h >= -0.25
+            and current.dom_wrist_speed < 5.5
+        ):
             return True
 
         # Takeback from ready cradle out to forehand/backhand coil
@@ -575,13 +605,33 @@ class TennisPoseAnalyzer:
         t = current.timestamp
         event: CoachingEvent | None = None
 
-        # 1. Active forward swing detection (excluding fresh takeback / trophy raise
-        # and ignoring follow-through arm drop right after a completed swing)
+        # 1. Active forward swing detection (excluding fresh takeback / trophy raise,
+        # racquet drop, follow-through arm drop, and relaxed low arm swings)
         in_active_swing = t <= self._active_swing_until
-        in_post_swing_refractory = (not in_active_swing) and (t - self._last_swing_peak_at < 0.55)
+        in_post_swing_refractory = (not in_active_swing) and (t - self._last_swing_peak_at < 0.75)
+        wrist_h = current.dom_wrist_height_rel_shoulder
+        in_post_serve_recovery = (
+            (not in_active_swing)
+            and (t - self._last_serve_peak_at < 1.85)
+            and current.dom_wrist_speed < 5.5
+        )
+        serve_prep_racquet_drop = (
+            (not in_active_swing)
+            and self._has_recent_serve_prep(current, lookback=0.90)
+            and current.dom_wrist_speed < 5.2
+        )
+        low_relaxed_arm = (
+            (not in_active_swing)
+            and wrist_h is not None
+            and wrist_h < -0.68
+            and current.dom_wrist_speed < 4.8
+        )
         if (
             current.dom_wrist_speed >= self.swing_speed_threshold
             and not in_post_swing_refractory
+            and not in_post_serve_recovery
+            and not serve_prep_racquet_drop
+            and not low_relaxed_arm
             and (in_active_swing or not self._is_takeback_motion(current))
         ):
             if t > self._active_swing_until:
@@ -594,11 +644,13 @@ class TennisPoseAnalyzer:
                 # Refine overhead if wrist climbs high mid-swing
                 if (
                     current.dom_wrist_height_rel_shoulder is not None
-                    and current.dom_wrist_height_rel_shoulder > 0.45
+                    and current.dom_wrist_height_rel_shoulder > 0.40
                 ):
                     self._swing_stroke_type = "serve_or_overhead"
             self._active_swing_until = t + 0.16
             self._last_swing_peak_at = t
+            if self._swing_stroke_type == "serve_or_overhead":
+                self._last_serve_peak_at = t
             self._poor_posture_since = None
             conf = min(0.95, 0.65 + 0.08 * (current.dom_wrist_speed - self.swing_speed_threshold))
             return (
@@ -768,7 +820,10 @@ class TennisPoseAnalyzer:
         elif len(leaning_dirs) >= max(2, len(swing_window) // 2):
             dom_dir = Counter(leaning_dirs).most_common(1)[0][0]
             balance_state = "leaning"
-            cues.append(f"stay centered (leaning {dom_dir})")
+            if dom_dir in ("left", "right"):
+                cues.append(f"stay centered (leaning {dom_dir})")
+            else:
+                cues.append("keep torso upright")
         else:
             balance_state = "balanced"
 
